@@ -366,7 +366,31 @@ def environment():
         "KEEP_SERVICENOW_URL": os.environ.get(
             "KEEP_LOCAL_SERVICENOW_URL", "https://servicenow.example"
         ),
+        **assistant_environment(),
         "PYTHONPATH": "",
+    }
+
+
+ASSISTANT_MODEL_URL = "http://127.0.0.1:58093"
+
+
+def assistant_environment():
+    """REV-79: the assistant, opt-in, on the local fake model (scripts/local_assistant_model.py).
+
+    ``KEEP_LOCAL_ASSISTANT_PROVIDER`` (``openai`` or ``anthropic``) turns it on; unset
+    leaves the assistant off. ``KEEP_LOCAL_ASSISTANT_URL`` points at another endpoint.
+    """
+    provider = os.environ.get("KEEP_LOCAL_ASSISTANT_PROVIDER", "").strip().lower()
+    if not provider:
+        return {}
+    if provider not in ("openai", "anthropic"):
+        raise SystemExit("KEEP_LOCAL_ASSISTANT_PROVIDER must be openai or anthropic")
+    # The OpenAI SDK appends /chat/completions and the Anthropic SDK /v1/messages.
+    default = ASSISTANT_MODEL_URL + ("/v1" if provider == "openai" else "")
+    return {
+        "KEEP_ASSISTANT_PROVIDER": provider,
+        "KEEP_ASSISTANT_URL": os.environ.get("KEEP_LOCAL_ASSISTANT_URL", default),
+        "KEEP_ASSISTANT_MODEL": os.environ.get("KEEP_LOCAL_ASSISTANT_MODEL", "local-fake"),
     }
 
 

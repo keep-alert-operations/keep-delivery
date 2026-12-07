@@ -94,6 +94,40 @@ egress is needed. Leave it out to hide ticket linking; tickets linked earlier st
 show and can be unlinked. Apply migration 0069 before the Product API. A super admin
 sees the address on **Admin › Integrations**.
 
+The Keep assistant (REV-79) is on only when the Product API's `CONFIG_SECRET` supplies
+`KEEP_ASSISTANT_PROVIDER` (`openai` for the OpenAI SDK and OpenAI-compatible endpoints,
+or `anthropic`), `KEEP_ASSISTANT_URL` (the model endpoint's base address inside the
+closed network, `https` only; OpenAI-compatible addresses usually end in `/v1`) and
+`KEEP_ASSISTANT_MODEL`, and optionally `KEEP_ASSISTANT_API_KEY`. The address and key are
+secrets: Keep never logs or shows them. Both SDKs send the key as
+`Authorization: Bearer`, so the endpoint or its gateway must accept that header. When
+the endpoint uses a company CA, mount it with `BINDING_SECRET` and set
+`KEEP_ASSISTANT_CA_FILE` to that file. A missing or unusable value leaves the assistant
+off with one start-up warning naming the setting. Apply migration 0072 before the
+Product API. The Product API must reach the endpoint through network policy and egress
+(`EGRESS_RULES`). Before enabling it in production, the operating teams qualify the
+endpoint's capacity (SC 23).
+
+Ask the gateway team for two route treatments, or long assistant turns fail visibly:
+
+- `POST /api/tenants/*/assistant/chats/*/messages` answers `text/event-stream`: no
+  response buffering and a 75-second idle timeout, as for `GET /api/tenants/*/events`.
+  A turn lasts at most 90 seconds and sends a ping every 15 seconds.
+- `POST /api/tenants/*/assistant/proposals/*/approve` needs a 60-second timeout.
+
+Chat retention is the operating team's job; Keep never deletes chats (assistant 9). Chats
+whose last activity is older than 30 days are already hidden from users. Grant the
+NOLOGIN role `keep_assistant_retention` (created by migration 0072) to the login that
+runs retention, and run, as that role, for example daily:
+
+```sql
+SET ROLE keep_assistant_retention;
+DELETE FROM assistant_chats WHERE updated_at < now() - interval '30 days';
+```
+
+Deleting a chat deletes its messages and proposals; the history its approved changes
+wrote stays. The role can only read and delete assistant chats, messages and proposals.
+
 ## Daily directory refresh (REV-75)
 
 `directory-refresh.template.json` renders one CronJob, `keep-directory-refresh`.
