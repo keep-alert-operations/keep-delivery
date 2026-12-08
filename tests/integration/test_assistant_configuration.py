@@ -279,6 +279,58 @@ def test_maintenance_turn_off_and_on_swap_and_skip_windows_already_so(editor):
     assert maintenance_via(keep, first) == "assistant"
 
 
+def test_maintenance_turn_on_makes_exactly_the_previewed_change_and_skips_windows_on(editor):
+    """Requirements: REV-79; assistant 3, 6 and 8; maintenance 3 (A9)."""
+    keep, day = editor, window_day()
+    created = [
+        api(
+            keep,
+            "post",
+            "/maintenance",
+            201,
+            name=name,
+            cel="true",
+            timezone="UTC",
+            start_local=local(day, 10),
+            end_local=local(day, 11),
+        )
+        for name in ("Deploy A", "Deploy B")
+    ]
+    off, on = (answer["data"]["id"] for answer in created)
+    api(
+        keep,
+        "post",
+        f"/maintenance/{off}/disable",
+        expected_revision=created[0]["meta"]["revision"],
+    )
+
+    def stored():
+        return {
+            window: one(keep, "SELECT * FROM maintenance_windows WHERE id=%s", window)
+            for window in (off, on)
+        }
+
+    before = stored()
+    _, proposal = propose(keep, "propose_maintenance_enable", window_ids=[off, on])
+    assert proposal["title"] == "Turn on 2 maintenance windows" and proposal["icon"] == "power"
+    assert proposal["footnote"] == "1 window already turned on was left out."
+    [item] = proposal["items"]
+    assert (item["kind"], item["target"]["id"]) == ("maintenance.enable", off)
+    assert item["fields"] == [{"label": "Turned on", "kind": "text", "old": "No", "new": "Yes"}]
+    # The preview's old value is the stored state, and nothing changed before approval.
+    assert (before[off]["enabled"], before[on]["enabled"]) == (False, True)
+    assert stored() == before
+
+    approve(keep, proposal)
+    after = stored()
+    assert after[on] == before[on]  # left out, untouched
+    changed = {key for key, value in before[off].items() if after[off][key] != value}
+    assert changed == {"enabled", "revision", "updated_at"}, changed
+    assert after[off]["enabled"] is True
+    assert after[off]["revision"] == before[off]["revision"] + 1
+    assert maintenance_via(keep, off) == "assistant"
+
+
 # Presets ----------------------------------------------------------------------------
 
 
@@ -690,6 +742,77 @@ def test_rule_create_is_turned_off_with_a_test_and_turn_on_swaps_with_undo(edito
         is False
     )
     assert rule_via(keep, rule["id"]) == "assistant"
+
+
+def test_rule_turn_off_makes_exactly_the_previewed_change_and_skips_rules_off(editor):
+    """Requirements: REV-79; assistant 3, 6 and 8; correlation 6 (A9)."""
+    keep = editor
+    created = [
+        api(
+            keep,
+            "post",
+            "/correlation-rules",
+            201,
+            name=name,
+            description="",
+            severity="critical",
+            conditions=[
+                {"id": str(uuid4()), "label": "Failed", "cel": f'application == "{application}"'},
+                {"id": str(uuid4()), "label": "DB lag", "cel": 'component == "db"'},
+            ],
+            group_by=["site"],
+            window_minutes=15,
+        )
+        for name, application in (("Settlement failures", "settlement"), ("Payouts", "payouts"))
+    ]
+    on, off = (answer["data"]["id"] for answer in created)
+
+    def stored():
+        return {
+            rule: one(keep, "SELECT * FROM correlation_rules WHERE id=%s", rule)
+            for rule in (on, off)
+        }
+
+    def moved(old, new):
+        return {key for key, value in old.items() if new[key] != value}
+
+    # Turning a rule off by hand shows which columns the disable command moves.
+    untouched = stored()[off]
+    api(
+        keep,
+        "post",
+        f"/correlation-rules/{off}/disable",
+        expected_revision=created[1]["meta"]["revision"],
+    )
+    before = stored()
+    by_hand = moved(untouched, before[off])
+    assert {"enabled", "revision"} <= by_hand
+    definition = api(keep, "get", f"/correlation-rules/{on}")["data"]
+    _, proposal = propose(keep, "propose_rule_disable", rule_ids=[on, off])
+    assert (proposal["title"], proposal["icon"]) == ("Turn off 2 rules", "power")
+    assert proposal["footnote"] == "1 rule already turned off was left out."
+    [item] = proposal["items"]
+    assert (item["kind"], item["target"]["id"]) == ("rule.disable", on)
+    assert item["fields"] == [{"label": "Turned on", "kind": "text", "old": "Yes", "new": "No"}]
+    # The preview's old value is the stored state, and nothing changed before approval.
+    assert (before[on]["enabled"], before[off]["enabled"]) == (True, False)
+    assert stored() == before
+
+    approve(keep, proposal)
+    after = stored()
+    assert after[off] == before[off]  # left out, untouched
+    # Approval ran the same disable command: the same columns moved as by hand (the
+    # switch, the revision and the evidence reset the command records), nothing else.
+    assert moved(before[on], after[on]) == by_hand
+    assert after[on]["last_reset_reason"] == before[off]["last_reset_reason"]
+    assert after[on]["enabled"] is False
+    assert after[on]["revision"] == before[on]["revision"] + 1
+    assert rule_via(keep, on) == "assistant"
+    # Only the switch moved: the rule's definition is the one that was previewed.
+    current = api(keep, "get", f"/correlation-rules/{on}")["data"]
+    for key in ("name", "description", "severity", "conditions", "group_by", "window_minutes"):
+        assert current[key] == definition[key], key
+    assert (definition["enabled"], current["enabled"]) == (True, False)
 
 
 def test_rule_edits_warn_only_when_evidence_resets_and_undo_restores(editor):
