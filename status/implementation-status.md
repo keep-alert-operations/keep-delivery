@@ -1,5 +1,87 @@
 # Implementation status
 
+## 2026-12-08 Keep assistant (REV-79)
+
+A side panel on every tenant screen (rail tile "Assistant" or Ctrl+/) where a
+user asks in plain words. keep-api calls a configured model endpoint (OpenAI
+chat completions or Anthropic messages) with read tools that answer questions
+and propose tools that build a stored preview of changes. Nothing changes until
+the user approves; each item then runs as the normal Keep command under the
+user's role at approval time, and history marks it "via assistant". Chats are
+kept per user and tenant, hidden after 30 days, and deleted only by the
+operating team as `keep_assistant_retention`. Off unless `KEEP_ASSISTANT_*` is
+set. Migration 0072. Branch `feat/keep-assistant` in design (from `5290d91`),
+domain (`c3d2143`), migrations (`cca6371`), api (`4f22656`), contracts
+(`d849fcf`), frontend (`7b390ad`) and delivery (`91b6946`); committed locally,
+not pushed, no head pins yet.
+
+- Executed on 2026-12-07/08 on the branch code in `.wt/assistant/` worktrees,
+  with PostgreSQL tests on a disposable PostgreSQL 18.2 container:
+  - design `check_docs.py`; delivery `verify_documents.py` (REV-01..79),
+    `check_context.py`, `check_contracts.py` and `verify_boundaries.py`: passed.
+  - keep-migrations `pytest tests` (A2: tables, FORCE RLS, exact policies and
+    grants, tenant isolation, worker denied, checksums): 55 passed.
+  - Unit suites: keep-domain 1101 passed, keep-api 461 passed (assistant core,
+    providers against a fake HTTP server in both wire formats, limits, logging
+    markers, the tool registry allow-list, the alert, incident and configuration
+    preview builders), delivery 484 passed and 63 skipped, contracts 73,
+    migrations 5, ingestion 114, processor 55, correlation 8, indexer 96. After
+    the review fixes the assistant unit tests passed again (79).
+  - Delivery integration on PostgreSQL: the whole `tests/integration` 356 passed
+    and 333 skipped; after the review fixes `test_assistant_core.py` 22 passed
+    and `test_assistant_configuration.py` 11 passed. `test_assistant_incidents.py`
+    18 passed. `test_assistant_retention.py` runs the runbook statement as the
+    retention role: 1 passed.
+  - keep-frontend after the review fixes: prettier check, typecheck and
+    `npm run build` passed. The full Playwright suite (2 workers, 16 minutes)
+    passed 374, skipped 16 and failed 8: six context teardowns over 30 s in
+    `dashboard-noisy-panels` and `incident-notes`, and two `incident-report`
+    figures not shown in time. Those three files passed 27 of 27 run alone.
+    The assistant specs pass 30 of 30.
+- Known noise, checked against main:
+  - CEL compile deadline (1 s) failures appeared only under load (keep-domain 2,
+    keep-api 1, delivery `test_product`/`test_display_names`); each passes alone,
+    and on a quiet machine the worktree and main pass the same files.
+  - `test_incident_reports.py::test_ninety_day_report_on_twenty_thousand_cycles_is_within_budget`
+    took 2.70 s against its 2.0 s budget while a browser suite ran. Run alone
+    on fresh databases it hits the statement timeout on the branch and on
+    main (`91b6946`) alike, so it is not this change.
+  - `scalability-users.spec.ts:153` fails intermittently on the base too
+    (branch 4/18, base 2/18, same assertion); a test race, not this change.
+- A19 real-backend journey on an isolated stack (dedicated database and search
+  alias on the disposable PostgreSQL, worktree API and `next dev` on free ports,
+  the local fake model): "assign the firing alerts to me" then approve passed in
+  both provider modes (OpenAI 16 s, Anthropic 26 s); the Feed shows the 4 alerts
+  Acknowledged with highlighted cells and the card "Done · 4 of 4 applied".
+- Review: one round by two independent reviewers. Five frontend findings and
+  four backend findings were confirmed, each with a test that failed first, and
+  fixed (frontend `fac095c`, api `6b0649a`, delivery `fa828ae`).
+- An independent verifier then re-ran the criteria and found nothing unmet.
+  It named three test gaps, all now closed with tests only:
+  - A14 (api `55c9a7b`): through the real route, the 9th concurrent turn
+    answers 429 `assistant_busy` with `Retry-After: 10`, and other routes keep
+    answering during a turn.
+  - A9 (delivery `c04820f`): proposal-path cases for turning a rule off and a
+    maintenance window on.
+  - A18 (frontend `0528e10`): "via assistant" on preset, dashboard,
+    maintenance and correlation history, the rule warning rows, and the
+    five-minute Feed highlight expiry.
+  Results: keep-api `test_assistant_core.py` 42 passed; configuration integration 13
+  passed; assistant browser specs 39 passed.
+- Smoke on the user's stack, which stays on main at 0071 until the merge
+  (`stack_includes_change: no`, by the user's decision): not passed, and
+  skipped at the user's request after three runs. Each one was blocked or
+  failed by the stack: the host was short of memory, the Docker VM was paged
+  out, and Kafka's controller kept changing.
+  - 366f4ab9: the API's single 5 s `/livez` probe got no answer.
+  - 653fb710: the indexer worker had exited after a Kafka session timeout.
+  - 8f1c2435: S1 6/7. The `local-editor` sign-in took 5.8 s against the
+    test's 5 s, while the API briefly lost Elasticsearch.
+  The covering run is the post-merge redeploy from main.
+- Not verified: CI and the pinned build (M7), a real model endpoint and the
+  production gateway treatments, the internal package mirror carrying openai
+  and anthropic.
+
 ## 2026-11-19 Noisy presets sound on dashboards (REV-78)
 
 A dashboard sounds the shared REV-58 alarm once while any unmuted Alert count or

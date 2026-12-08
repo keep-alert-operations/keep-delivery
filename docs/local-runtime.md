@@ -357,6 +357,30 @@ ServiceNow opens its new incident form in a browser tab, which does not load for
 reserved `.example` name. Point it at a real ServiceNow instance you may use to check
 the prefilled form. With the variable empty, incidents show no ticket row.
 
+## Keep assistant (REV-79)
+
+The assistant is off locally unless you name a provider. Set
+`KEEP_LOCAL_ASSISTANT_PROVIDER` to `openai` or `anthropic` before generating the
+environment (`scripts/local_identity.py environment`) and restarting the API; the
+generated environment then points `KEEP_ASSISTANT_URL` at the fake model on
+`http://127.0.0.1:58093` (with `/v1` for OpenAI) and names the model `local-fake`.
+`KEEP_LOCAL_ASSISTANT_URL` and `KEEP_LOCAL_ASSISTANT_MODEL` point it elsewhere. Plain
+`http` is accepted only for loopback addresses in development. The first API start
+with the assistant on can take half a minute longer while the SDKs load. Start the
+fake model next to the API (58092 is the mock ADAPI):
+
+```powershell
+.venv/Scripts/python.exe scripts/local_assistant_model.py --port 58093
+```
+
+It speaks both the OpenAI chat-completions API and the Anthropic messages API with
+scripted replies. "Assign 4 firing alerts to me" searches for firing alerts without
+an owner and prepares assigning them to you; "How many alerts are firing?" counts
+them. Messages containing `fake:down` (HTTP 503), `fake:malformed` (a body of the
+wrong shape) or `fake:slow` (75 seconds, past the 60-second limit of one model call)
+show the panel's can't-reach-the-model state. Anything else gets a short help answer. With the
+fake stopped, the panel says it can't reach its model.
+
 ## Logs in Elasticsearch (REV-74)
 
 The Compose stack runs one Fluent Bit. The launcher puts its address in the generated

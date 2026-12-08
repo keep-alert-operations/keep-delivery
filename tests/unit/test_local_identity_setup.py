@@ -188,6 +188,26 @@ def test_environment_names_ldap_and_adapi_and_no_provider_settings(setup):
     assert "KEEP_SUPERADMIN_OBJECT_ID" not in values
 
 
+def test_assistant_is_off_unless_a_local_provider_is_named(setup, monkeypatch):
+    """Requirements: REV-79; assistant 11 (off unless configured; the local fake model)."""
+    write_legacy(setup.ROOT)
+    setup.prepare()
+    monkeypatch.delenv("KEEP_LOCAL_ASSISTANT_PROVIDER", raising=False)
+    assert not [key for key in setup.environment() if key.startswith("KEEP_ASSISTANT_")]
+    monkeypatch.setenv("KEEP_LOCAL_ASSISTANT_PROVIDER", "openai")
+    values = setup.environment()
+    assert values["KEEP_ASSISTANT_PROVIDER"] == "openai"
+    assert values["KEEP_ASSISTANT_URL"] == "http://127.0.0.1:58093/v1"
+    assert values["KEEP_ASSISTANT_MODEL"] == "local-fake"
+    monkeypatch.setenv("KEEP_LOCAL_ASSISTANT_PROVIDER", "Anthropic")
+    values = setup.environment()
+    assert values["KEEP_ASSISTANT_PROVIDER"] == "anthropic"
+    assert values["KEEP_ASSISTANT_URL"] == "http://127.0.0.1:58093"
+    monkeypatch.setenv("KEEP_LOCAL_ASSISTANT_PROVIDER", "other")
+    with pytest.raises(SystemExit):
+        setup.environment()
+
+
 def test_remap_mapping_comes_from_credentials_and_the_label_table(setup):
     """Requirements: REV-73; plan "One-time local remap"."""
     write_legacy(setup.ROOT)

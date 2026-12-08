@@ -1,0 +1,818 @@
+# ruff: noqa: F811 -- shared synthetic authenticated fixture
+"""Requirements: REV-79; assistant 1, 5, 6, 7, 8 and 9.
+
+The Keep assistant's core on real PostgreSQL through the Product API: chats, turns
+with a scripted model (no network), proposals and approval of the alert operations.
+Every unit runs as ``keep_api`` (``RestrictedDatabase``).
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import secrets
+from uuid import uuid4
+
+import pytest
+
+from keep.assistant import approval, store
+from keep.assistant.providers import ModelUnavailable, Reply, ToolCall
+from keep.assistant.runtime import Assistant
+from keep.shared.errors import AppError
+from test_incident_note_revision import RestrictedDatabase
+from test_product import admit_alert, browser  # noqa: F401
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def browser_settings():
+    return {"alert_dismissal_enabled": True}
+
+
+# A scripted model: each entry is one reply ----------------------------------------
+
+
+def say(text):
+    return Reply(text, ())
+
+
+def call(name, **arguments):
+    return Reply("", (ToolCall("call-" + uuid4().hex[:8], name, arguments),))
+
+
+class ScriptedModel:
+    provider = "openai"
+
+    def __init__(self):
+        self.script, self.calls = [], []
+
+    async def complete(self, system, messages, tools, *, timeout):
+        self.calls.append(
+            {"system": system, "messages": list(messages), "tools": [t["name"] for t in tools]}
+        )
+        reply = self.script.pop(0) if self.script else say("Done.")
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    async def close(self):
+        pass
+
+
+@pytest.fixture
+def keep(browser, real_db, cipher, profile, v1):
+    client, principal = browser
+    model = ScriptedModel()
+    original = client.app.state.db
+    client.app.state.db = RestrictedDatabase(real_db)
+    client.app.state.assistant = Assistant(model)
+    try:
+        yield Keep(client, str(principal), model, real_db, cipher, profile, v1)
+    finally:
+        client.app.state.assistant = None
+        client.app.state.db = original
+
+
+class Keep:
+    def __init__(self, client, me, model, db, cipher, profile, v1):
+        self.client, self.me, self.model, self.db = client, me, model, db
+        self.cipher, self.profile, self.v1 = cipher, profile, v1
+        self.tenant = None
+
+    # Data
+
+    def alerts(self, count):
+        ids = []
+        for _ in range(count):
+            raw = dict(self.v1, application="test-" + uuid4().hex)
+            self.tenant, alert = admit_alert(self.db, self.cipher, self.profile, raw)
+            ids.append(alert)
+        return ids
+
+    def alert(self, alert_id):
+        return self.client.get(f"/api/tenants/{self.tenant}/alerts/{alert_id}").json()
+
+    def history(self, alert_id):
+        answer = self.client.get(f"/api/tenants/{self.tenant}/alerts/{alert_id}/history")
+        assert answer.status_code == 200, answer.text
+        return answer.json()["data"]
+
+    def command(self, alert_id, kind, value=None, **extra):
+        current = self.alert(alert_id)
+        body = {
+            "command_id": str(uuid4()),
+            "expected_revision": current["meta"]["revision"],
+            "kind": kind,
+            "value": value,
+            **extra,
+        }
+        answer = self.client.post(
+            f"/api/tenants/{self.tenant}/alerts/{alert_id}/commands", json=body
+        )
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    # Assistant
+
+    def base(self, tenant=None):
+        return f"/api/tenants/{tenant or self.tenant}/assistant"
+
+    def chat(self, tenant=None):
+        answer = self.client.post(self.base(tenant) + "/chats", json={"command_id": str(uuid4())})
+        assert answer.status_code == 201, answer.text
+        return answer.json()["data"]["id"]
+
+    def send(self, chat_id, text, *script, tenant=None, command_id=None, context=None):
+        self.model.script.extend(script)
+        body = {
+            "command_id": command_id or str(uuid4()),
+            "text": text,
+            "context": context or {"section": "alerts"},
+        }
+        answer = self.client.post(f"{self.base(tenant)}/chats/{chat_id}/messages", json=body)
+        return answer, events(answer)
+
+    def ask(self, text, *script, tenant=None):
+        chat_id = self.chat(tenant)
+        answer, stream = self.send(chat_id, text, *script, tenant=tenant)
+        assert answer.status_code == 200, answer.text
+        assert answer.headers["content-type"].startswith("text/event-stream")
+        return chat_id, stream
+
+    def propose(self, tool, *, tenant=None, **arguments):
+        chat_id, stream = self.ask(
+            "Please do it.", call(tool, **arguments), say("Here is the change."), tenant=tenant
+        )
+        assert "error" not in stream, stream
+        return chat_id, stream["proposal"]["proposal"]
+
+    def post(self, path, tenant=None, **body):
+        return self.client.post(self.base(tenant) + path, json={"command_id": str(uuid4()), **body})
+
+    def approve(self, proposal_id, tenant=None, **body):
+        return self.post(f"/proposals/{proposal_id}/approve", tenant, **body)
+
+    def stored_proposal(self, proposal_id):
+        with self.db.transaction() as conn:
+            return conn.execute(
+                "SELECT * FROM assistant_proposals WHERE id=%s", (proposal_id,)
+            ).fetchone()
+
+
+def events(answer):
+    """SSE body to {event: data}; a list when an event repeats."""
+    result = {}
+    if not answer.headers.get("content-type", "").startswith("text/event-stream"):
+        return result
+    for chunk in answer.text.split("\n\n"):
+        lines = [line for line in chunk.split("\n") if line and not line.startswith(":")]
+        if not lines:
+            continue
+        name = lines[0].removeprefix("event: ")
+        data = json.loads(lines[1].removeprefix("data: "))
+        if name in result:
+            previous = result[name]
+            result[name] = (previous if isinstance(previous, list) else [previous]) + [data]
+        else:
+            result[name] = data
+    result["_order"] = [
+        line.removeprefix("event: ")
+        for line in answer.text.split("\n")
+        if line.startswith("event: ")
+    ]
+    return result
+
+
+def rows(fields):
+    return {row["label"]: row for row in fields}
+
+
+def marked(entry, proposal_id):
+    context = (entry.get("evidence") or {}).get("context") or {}
+    return context.get("via") == "assistant" and context.get("proposal_id") == proposal_id
+
+
+@contextmanager
+def as_other_user(keep, name="Omer Katz"):
+    """The same app, signed in as a second synthetic user."""
+    principal, handle, csrf = uuid4(), secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    hashed = hashlib.sha256(handle.encode()).digest()
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO principals(id,directory_source,object_id,kind,display_name,eligible,evidence_generation,verified_at) VALUES(%s,'test',%s,'user',%s,true,1,clock_timestamp())",
+            (principal, str(principal), name),
+        )
+        conn.execute(
+            "INSERT INTO auth_sessions(handle_hash,principal_id,csrf_hash,csrf_cipher,auth_time,absolute_at,deployment_epoch) VALUES(%s,%s,%s,%s,clock_timestamp(),clock_timestamp()+interval '1 day','test')",
+            (
+                hashed,
+                principal,
+                hashlib.sha256(csrf.encode()).digest(),
+                keep.cipher.seal(csrf.encode(), "session-csrf:" + hashed.hex()),
+            ),
+        )
+    client = keep.client
+    cookie, token = client.cookies.get("__Host-keep_session"), client.headers["X-CSRF-Token"]
+    client.cookies.set("__Host-keep_session", handle)
+    client.headers["X-CSRF-Token"] = csrf
+    try:
+        yield str(principal)
+    finally:
+        client.cookies.set("__Host-keep_session", cookie)
+        client.headers["X-CSRF-Token"] = token
+
+
+def grant(keep, tenant, principal, role):
+    with keep.db.transaction(tenant) as conn:
+        conn.execute(
+            "INSERT INTO tenant_grants(tenant_id,principal_id,role) VALUES(%s,%s,%s)"
+            " ON CONFLICT (tenant_id,principal_id) DO UPDATE SET role=excluded.role",
+            (tenant, principal, role),
+        )
+
+
+# A3, A5, A6: off; nothing changes before approval; approval runs real commands ---------
+
+
+def test_status_is_off_without_settings(browser, real_db):
+    """Requirements: REV-79; assistant 5 and 11 (A3)."""
+    client, _ = browser
+    with real_db.transaction() as conn:
+        tenant = conn.execute("SELECT id FROM tenants WHERE kind='global'").fetchone()["id"]
+    status = client.get(f"/api/tenants/{tenant}/assistant/status")
+    assert status.status_code == 200
+    assert status.json()["data"] == {"enabled": False, "provider": None, "can_change": True}
+    off = client.get(f"/api/tenants/{tenant}/assistant/chats")
+    assert off.status_code == 503 and off.json()["error"]["code"] == "assistant_not_configured"
+
+
+def test_proposal_changes_nothing_and_approval_assigns_four_alerts(keep):
+    """Requirements: REV-79; assistant 6 and 8 (A5, A6, A10 Global user)."""
+    alerts = keep.alerts(4)
+    before = {alert: keep.alert(alert) for alert in alerts}
+    history = {alert: len(keep.history(alert)) for alert in alerts}
+    chat_id, stream = keep.ask(
+        "Assign these four alerts to me",
+        call("get_alert", alert_id=alerts[0]),
+        call("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me),
+        say(f"I prepared assigning [[alert:{alerts[0]}|the CPU alert]] and three more."),
+    )
+    assert stream["_order"][0] == "turn" and stream["_order"][-1] == "done"
+    assert "propose_alert_assign" in keep.model.calls[0]["tools"]
+    proposal = stream["proposal"]["proposal"]
+    assert proposal["state"] == "pending" and proposal["icon"] == "assign"
+    assert proposal["chat_id"] == chat_id and len(proposal["items"]) == 4
+    # Nothing changed: revisions, owners and activity are as they were.
+    for alert in alerts:
+        assert keep.alert(alert)["meta"]["revision"] == before[alert]["meta"]["revision"]
+        assert keep.alert(alert)["data"].get("assignee_id") is None
+        assert len(keep.history(alert)) == history[alert]
+    for item in proposal["items"]:
+        stored = before[item["target"]["id"]]["data"]
+        fields = rows(item["fields"])
+        assert fields["Status"]["old"] == stored["status"] == "firing"
+        assert fields["Status"]["new"] == "acknowledged"
+        assert fields["Owner"]["old"] is None
+        assert fields["Owner"]["new"] == {"id": keep.me, "name": "Synthetic user", "is_you": True}
+        assert "command_id" not in item and "expected_revision" not in item
+    # The reply links the alert a tool returned.
+    paragraph = stream["message"]["message"]["blocks"][0]["segments"]
+    assert {"text": "the CPU alert", "ref": {"type": "alert", "id": alerts[0]}} in paragraph
+    with keep.db.transaction() as conn:
+        generation = conn.execute(
+            "SELECT view_generation FROM tenant_view_state WHERE tenant_id=%s", (keep.tenant,)
+        ).fetchone()["view_generation"]
+
+    answer = keep.approve(proposal["id"])
+    assert answer.status_code == 200, answer.text
+    result = answer.json()["data"]
+    assert result["state"] == "applied" and result["can_undo"] is True
+    assert [item["result"] for item in result["items"]] == [{"outcome": "applied"}] * 4
+    for alert in alerts:
+        assert keep.alert(alert)["data"]["assignee_id"] == keep.me
+        entries = keep.history(alert)
+        assert len(entries) == history[alert] + 1
+        newest = max(entries, key=lambda entry: int(entry["change_order"]))
+        assert newest["actor_id"] == keep.me and marked(newest, proposal["id"])
+    with keep.db.transaction() as conn:
+        assert (
+            conn.execute(
+                "SELECT view_generation FROM tenant_view_state WHERE tenant_id=%s", (keep.tenant,)
+            ).fetchone()["view_generation"]
+            > generation
+        )
+
+
+def test_one_item_meets_a_conflict_and_the_rest_apply(keep):
+    """Requirements: REV-79; assistant 6 (A7)."""
+    alerts = keep.alerts(4)
+    _, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
+    with as_other_user(keep) as omer:
+        keep.command(alerts[3], "set_assignee", omer)
+    result = keep.approve(proposal["id"]).json()["data"]
+    assert result["state"] == "partial"
+    outcomes = [item["result"]["outcome"] for item in result["items"]]
+    assert outcomes == ["applied", "applied", "applied", "not_applied"]
+    failed = result["items"][3]["result"]
+    assert failed["code"] == "revision_conflict"
+    assert (
+        failed["reason"].startswith("Omer Katz took it")
+        and "before you approved" in failed["reason"]
+    )
+    assert rows(failed["now"])["Owner"]["new"]["id"] == omer
+    assert keep.alert(alerts[3])["data"]["assignee_id"] == omer
+
+
+# A8: retries -----------------------------------------------------------------------
+
+
+def test_retried_approve_returns_the_stored_result_and_applies_once(keep):
+    """Requirements: REV-79; assistant 5 and 6 (A8)."""
+    alerts = keep.alerts(2)
+    _, proposal = keep.propose("propose_alert_resolve", alert_ids=alerts)
+    body = {"command_id": str(uuid4())}
+    first = keep.client.post(f"{keep.base()}/proposals/{proposal['id']}/approve", json=body)
+    again = keep.client.post(f"{keep.base()}/proposals/{proposal['id']}/approve", json=body)
+    assert first.status_code == again.status_code == 200
+    assert first.json() == again.json()
+    for alert in alerts:
+        assert sum(marked(entry, proposal["id"]) for entry in keep.history(alert)) == 1
+    changed = keep.client.post(
+        f"{keep.base()}/proposals/{proposal['id']}/approve",
+        json={**body, "edits": [{"index": 0, "text": "x"}]},
+    )
+    assert changed.status_code == 409 and changed.json()["error"]["code"] == "idempotency_conflict"
+
+
+def test_interrupted_approval_stays_approving_and_a_later_retry_finishes(keep, monkeypatch):
+    """Requirements: REV-79; assistant 6 (A8: approving never expires)."""
+    alerts = keep.alerts(4)
+    _, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
+    real = approval.run_item
+    ran = []
+
+    def interrupted(request, ctx, item):
+        if item["index"] == 2:
+            raise AppError("database_unavailable", "Interrupted.", 503)
+        ran.append(item["index"])
+        return real(request, ctx, item)
+
+    monkeypatch.setattr(approval, "run_item", interrupted)
+    answer = keep.approve(proposal["id"])
+    assert answer.status_code == 503
+    stored = keep.stored_proposal(proposal["id"])
+    assert stored["state"] == "approving"
+    assert [item.get("result") for item in stored["items"]["items"]] == [
+        {"outcome": "applied"},
+        {"outcome": "applied"},
+        None,
+        None,
+    ]
+    # More than 60 minutes later the proposal still continues.
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "UPDATE assistant_proposals SET created_at=created_at-interval '3 hours',"
+            "expires_at=expires_at-interval '3 hours' WHERE id=%s",
+            (proposal["id"],),
+        )
+    replayed = []
+
+    def counting(request, ctx, item):
+        replayed.append(item["index"])
+        return real(request, ctx, item)
+
+    monkeypatch.setattr(approval, "run_item", counting)
+    finished = keep.approve(proposal["id"])
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["data"]["state"] == "applied"
+    assert replayed == [2, 3]  # the first two kept their stored results
+    for alert in alerts:
+        assert keep.alert(alert)["data"]["assignee_id"] == keep.me
+        assert sum(marked(entry, proposal["id"]) for entry in keep.history(alert)) == 1
+
+
+def test_item_committed_before_its_result_was_stored_replays_from_its_receipt(keep, monkeypatch):
+    """Requirements: REV-79; assistant 6 (A8: finished items replay from their receipts).
+
+    The interruption comes after item 2's command committed and before its result was
+    stored in the proposal: the retry runs item 2 again with the same ``command_id``,
+    and the command answers from its own receipt instead of changing the alert twice.
+    """
+    alerts = keep.alerts(4)
+    _, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
+
+    def activity():
+        with keep.db.transaction(keep.tenant) as conn:
+            found = conn.execute(
+                "SELECT alert_id,count(*) AS total,"
+                " count(*) FILTER (WHERE evidence->'context'->>'proposal_id'=%s) AS marked"
+                " FROM alert_activity WHERE tenant_id=%s AND alert_id=ANY(%s::uuid[])"
+                " GROUP BY alert_id",
+                (proposal["id"], keep.tenant, alerts),
+            ).fetchall()
+        return {str(row["alert_id"]): (row["total"], row["marked"]) for row in found}
+
+    before = activity()
+    real = store.record_result
+
+    def interrupted(conn, tenant, proposal_id, index, result):
+        if index == 2:
+            raise AppError("database_unavailable", "Interrupted.", 503)
+        return real(conn, tenant, proposal_id, index, result)
+
+    monkeypatch.setattr(store, "record_result", interrupted)
+    answer = keep.approve(proposal["id"])
+    assert answer.status_code == 503
+    stored = keep.stored_proposal(proposal["id"])
+    assert stored["state"] == "approving"
+    assert [item.get("result") for item in stored["items"]["items"]] == [
+        {"outcome": "applied"},
+        {"outcome": "applied"},
+        None,
+        None,
+    ]
+    # Item 2's command committed although its result was not stored.
+    assert keep.alert(alerts[2])["data"]["assignee_id"] == keep.me
+    monkeypatch.setattr(store, "record_result", real)
+    real_item, ran = approval.run_item, []
+
+    def counting(request, ctx, item):
+        ran.append(item["index"])
+        return real_item(request, ctx, item)
+
+    monkeypatch.setattr(approval, "run_item", counting)
+    finished = keep.approve(proposal["id"])
+    assert finished.status_code == 200, finished.text
+    result = finished.json()["data"]
+    assert result["state"] == "applied"
+    assert [item["result"] for item in result["items"]] == [{"outcome": "applied"}] * 4
+    assert ran == [2, 3]
+    # One activity row per alert, each marked with the proposal: nothing applied twice.
+    assert activity() == {alert: (before.get(alert, (0, 0))[0] + 1, 1) for alert in alerts}
+    for alert in alerts:
+        assert keep.alert(alert)["data"]["assignee_id"] == keep.me
+
+
+def test_retried_message_replays_the_stored_turn(keep):
+    """Requirements: REV-79; assistant 5 (A8)."""
+    alerts = keep.alerts(1)
+    chat_id = keep.chat()
+    command_id = str(uuid4())
+    first, stream = keep.send(
+        chat_id,
+        "Resolve it",
+        call("propose_alert_resolve", alert_ids=alerts),
+        say("Ready."),
+        command_id=command_id,
+    )
+    calls = len(keep.model.calls)
+    again, replay = keep.send(chat_id, "Resolve it", command_id=command_id)
+    assert again.status_code == 200
+    assert len(keep.model.calls) == calls  # the model was not called again
+    assert replay["_order"] == stream["_order"]
+    for name in ("turn", "message", "proposal", "done"):
+        assert replay[name] == stream[name], name
+    detail = keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]
+    assert [m["role"] for m in detail["messages"]] == ["user", "assistant"]
+    assert len(detail["proposals"]) == 1
+    changed, _ = keep.send(chat_id, "Something else", command_id=command_id)
+    assert changed.status_code == 409 and changed.json()["error"]["code"] == "idempotency_conflict"
+
+
+def test_failed_turn_keeps_the_user_message(keep):
+    """Requirements: REV-79; assistant 10 (A14)."""
+    keep.alerts(1)
+    chat_id = keep.chat()
+    answer, stream = keep.send(chat_id, "Hello", ModelUnavailable("down"))
+    assert answer.status_code == 200
+    assert stream["error"]["code"] == "assistant_model_unavailable"
+    assert stream["_order"][-2:] == ["error", "done"]
+    detail = keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]
+    assert [(m["role"], m.get("text")) for m in detail["messages"]] == [("user", "Hello")]
+    assert detail["title"] == "Hello"
+
+
+# A9: every alert operation ---------------------------------------------------------
+
+
+def approve_and_check(keep, proposal, alert):
+    result = keep.approve(proposal["id"]).json()["data"]
+    assert result["state"] == "applied", result
+    entries = [entry for entry in keep.history(alert) if marked(entry, proposal["id"])]
+    assert len(entries) == 1 and entries[0]["actor_id"] == keep.me
+    return result
+
+
+def test_assign_and_unassign_make_exactly_the_previewed_change(keep):
+    """Requirements: REV-79; assistant 6 and 8; alert operations 18 (A9)."""
+    (alert,) = keep.alerts(1)
+    _, proposal = keep.propose("propose_alert_assign", alert_ids=[alert], assignee_id=keep.me)
+    fields = rows(proposal["items"][0]["fields"])
+    assert (
+        fields["Owner"]["old"] is None
+        and fields["Status"]["old"] == keep.alert(alert)["data"]["status"]
+    )
+    approve_and_check(keep, proposal, alert)
+    assert keep.alert(alert)["data"]["assignee_id"] == keep.me
+
+    _, proposal = keep.propose("propose_alert_unassign", alert_ids=[alert])
+    fields = rows(proposal["items"][0]["fields"])
+    assert fields["Owner"]["old"]["id"] == keep.me and fields["Owner"]["new"] is None
+    assert fields["Status"]["old"] == "acknowledged" and fields["Status"]["new"] == "firing"
+    approve_and_check(keep, proposal, alert)
+    assert keep.alert(alert)["data"].get("assignee_id") is None
+
+
+def test_resolve_and_reopen_make_exactly_the_previewed_change(keep):
+    """Requirements: REV-79; assistant 6 and 8; alert operations 18 (A9)."""
+    (alert,) = keep.alerts(1)
+    _, proposal = keep.propose("propose_alert_resolve", alert_ids=[alert])
+    fields = rows(proposal["items"][0]["fields"])
+    assert fields["Status"]["old"] == "firing" and fields["Status"]["new"] == "resolved"
+    approve_and_check(keep, proposal, alert)
+    assert keep.alert(alert)["data"]["status"] == "resolved"
+
+    _, proposal = keep.propose("propose_alert_reopen", alert_ids=[alert])
+    fields = rows(proposal["items"][0]["fields"])
+    assert fields["Status"]["old"] == "resolved" and fields["Status"]["new"] == "firing"
+    approve_and_check(keep, proposal, alert)
+    assert keep.alert(alert)["data"]["status"] == "firing"
+
+
+def test_dismiss_and_end_dismissal_make_exactly_the_previewed_change(keep):
+    """Requirements: REV-79; assistant 6 and 8; alert operations 27 (A9)."""
+    (alert,) = keep.alerts(1)
+    _, proposal = keep.propose(
+        "propose_alert_dismiss", alert_ids=[alert], duration_minutes=90, reason="Known noise"
+    )
+    assert keep.alert(alert)["data"].get("dismissed_until") is None
+    approve_and_check(keep, proposal, alert)
+    dismissed = keep.alert(alert)["data"]
+    assert dismissed["dismissed_until"] is not None
+
+    _, proposal = keep.propose("propose_alert_end_dismissal", alert_ids=[alert])
+    assert proposal["items"][0]["fields"]
+    approve_and_check(keep, proposal, alert)
+    assert keep.alert(alert)["data"].get("dismissed_until") is None
+
+
+def test_dismissing_a_resolved_alert_is_left_out(keep):
+    """Requirements: REV-79; assistant 6; alert operations 27."""
+    alerts = keep.alerts(2)
+    keep.command(alerts[1], "set_status", "resolved")
+    _, proposal = keep.propose("propose_alert_dismiss", alert_ids=alerts, duration_minutes=30)
+    assert [item["target"]["id"] for item in proposal["items"]] == [alerts[0]]
+    assert "left out" in proposal["footnote"]
+
+
+def test_note_add_and_note_edit_make_exactly_the_previewed_change(keep):
+    """Requirements: REV-79; assistant 6 and 8; alert operations 18 (A9)."""
+    (alert,) = keep.alerts(1)
+    _, proposal = keep.propose("propose_alert_note_add", alert_ids=[alert], text="Checked the CPU.")
+    assert proposal["items"][0]["editable"] == "text"
+    assert rows(proposal["items"][0]["fields"])["Note"]["text"] == "Checked the CPU."
+    result = keep.approve(
+        proposal["id"], edits=[{"index": 0, "text": "Checked the CPU twice."}]
+    ).json()["data"]
+    assert result["state"] == "applied" and result["can_undo"] is False
+    notes = keep.client.get(f"/api/tenants/{keep.tenant}/alerts/{alert}/notes").json()["data"]
+    assert [note["text"] for note in notes] == ["Checked the CPU twice."]
+    note_id = notes[0]["id"]
+    assert any(marked(entry, proposal["id"]) for entry in keep.history(alert))
+
+    _, proposal = keep.propose(
+        "propose_alert_note_edit", alert_id=alert, note_id=note_id, text="Checked the CPU and disk."
+    )
+    diff = rows(proposal["items"][0]["fields"])["Note"]
+    assert diff["kind"] == "text_diff"
+    assert {"op": "ins", "text": "and disk."} in diff["diff"] or any(
+        part["op"] == "ins" for part in diff["diff"]
+    )
+    approve_and_check(keep, proposal, alert)
+    notes = keep.client.get(f"/api/tenants/{keep.tenant}/alerts/{alert}/notes").json()["data"]
+    assert notes[0]["text"] == "Checked the CPU and disk."
+
+
+def test_note_edit_only_for_own_notes(keep):
+    """Requirements: REV-79; assistant 3."""
+    (alert,) = keep.alerts(1)
+    with as_other_user(keep):
+        current = keep.alert(alert)
+        note = keep.client.post(
+            f"/api/tenants/{keep.tenant}/alerts/{alert}/notes",
+            json={
+                "command_id": str(uuid4()),
+                "expected_revision": current["meta"]["revision"],
+                "text": "Theirs",
+            },
+        )
+        assert note.status_code == 201, note.text
+    chat_id, stream = keep.ask(
+        "Edit that note",
+        call(
+            "propose_alert_note_edit",
+            alert_id=alert,
+            note_id=note.json()["data"]["id"],
+            text="Mine",
+        ),
+        say("I can't edit that note."),
+    )
+    assert "proposal" not in stream
+    tool_result = keep.model.calls[-1]["messages"][-1]["content"]
+    assert "edits only notes you wrote" in tool_result
+
+
+# A10: roles ------------------------------------------------------------------------
+
+
+def test_viewer_gets_answers_but_no_change_tools(keep, tenant):
+    """Requirements: REV-79; assistant 1 (A10)."""
+    grant(keep, tenant, keep.me, "view")
+    chat_id, stream = keep.ask(
+        "Assign everything to me",
+        call("propose_alert_assign", alert_ids=[str(uuid4())], assignee_id=keep.me),
+        say("You can view only here."),
+        tenant=tenant,
+    )
+    assert not [name for name in keep.model.calls[0]["tools"] if name.startswith("propose_")]
+    assert "find_people" not in keep.model.calls[0]["tools"]
+    assert "This user can view only" in keep.model.calls[0]["system"]
+    assert "proposal" not in stream and "error" not in stream
+    with keep.db.transaction() as conn:
+        assert (
+            conn.execute(
+                "SELECT count(*) AS n FROM assistant_proposals WHERE chat_id=%s", (chat_id,)
+            ).fetchone()["n"]
+            == 0
+        )
+    status = keep.client.get(keep.base(tenant) + "/status").json()["data"]
+    assert status == {"enabled": True, "provider": "openai", "can_change": False}
+
+
+def test_role_dropped_before_approval_is_forbidden_and_nothing_changes(keep, tenant):
+    """Requirements: REV-79; assistant 6 (A10)."""
+    from test_alert_name import Source, v2
+
+    grant(keep, tenant, keep.me, "edit")
+    alert = str(Source(keep.db, tenant).apply(v2()))
+    keep.tenant = str(tenant)
+    _, proposal = keep.propose("propose_alert_resolve", alert_ids=[alert])
+    grant(keep, tenant, keep.me, "view")
+    result = keep.approve(proposal["id"]).json()["data"]
+    assert result["state"] == "not_applied"
+    assert result["items"][0]["result"]["code"] == "forbidden"
+    assert keep.alert(alert)["data"]["status"] == "firing"
+
+
+# A11: isolation --------------------------------------------------------------------
+
+
+def test_chats_and_proposals_belong_to_one_user_and_one_tenant(keep, tenant):
+    """Requirements: REV-79; assistant 9 (A11)."""
+    alerts = keep.alerts(1)
+    chat_id, proposal = keep.propose("propose_alert_resolve", alert_ids=alerts)
+    with as_other_user(keep):
+        assert keep.client.get(f"{keep.base()}/chats/{chat_id}").status_code == 404
+        assert chat_id not in [
+            c["id"] for c in keep.client.get(f"{keep.base()}/chats").json()["data"]
+        ]
+        for action in ("approve", "cancel", "prepare-again", "undo"):
+            answer = keep.post(f"/proposals/{proposal['id']}/{action}")
+            assert answer.status_code == 404, action
+        answer, _ = keep.send(chat_id, "Hi")
+        assert answer.status_code == 404
+    grant(keep, tenant, keep.me, "edit")
+    assert keep.approve(proposal["id"], tenant=tenant).status_code == 404
+    assert keep.client.get(f"{keep.base(tenant)}/chats/{chat_id}").status_code == 404
+    # Read tools read only the current tenant.
+    _, stream = keep.ask(
+        "What about this alert?",
+        call("get_alert", alert_id=alerts[0]),
+        say("I can't see it."),
+        tenant=tenant,
+    )
+    result = json.loads(keep.model.calls[-1]["messages"][-1]["content"])
+    assert result["error"].startswith("not_found") and "data" not in result
+    assert keep.stored_proposal(proposal["id"])["state"] == "pending"
+
+
+# A12: lifecycle --------------------------------------------------------------------
+
+
+def test_cancelled_or_expired_proposals_cannot_be_approved(keep):
+    """Requirements: REV-79; assistant 6 (A12)."""
+    alerts = keep.alerts(2)
+    _, cancelled = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
+    answer = keep.post(f"/proposals/{cancelled['id']}/cancel")
+    assert answer.status_code == 200 and answer.json()["data"]["state"] == "cancelled"
+    refused = keep.approve(cancelled["id"])
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "proposal_not_pending"
+
+    _, expired = keep.propose("propose_alert_resolve", alert_ids=alerts[1:])
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "UPDATE assistant_proposals SET created_at=created_at-interval '61 minutes',"
+            "expires_at=expires_at-interval '61 minutes' WHERE id=%s",
+            (expired["id"],),
+        )
+    refused = keep.approve(expired["id"])
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "proposal_not_pending"
+    assert keep.post(f"/proposals/{expired['id']}/cancel").status_code == 409
+    for alert in alerts:
+        assert keep.alert(alert)["data"]["status"] == "firing"
+
+
+def test_prepare_again_uses_current_state(keep):
+    """Requirements: REV-79; assistant 6 (A12)."""
+    alerts = keep.alerts(3)
+    chat_id, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
+    keep.command(alerts[0], "set_assignee", keep.me)
+    answer = keep.post(f"/proposals/{proposal['id']}/prepare-again")
+    assert answer.status_code == 200, answer.text
+    again = answer.json()["data"]
+    assert again["message"]["role"] == "assistant"
+    fresh = again["proposal"]
+    assert fresh["id"] != proposal["id"] and fresh["state"] == "pending"
+    assert [item["target"]["id"] for item in fresh["items"]] == alerts[1:]
+    assert fresh["footnote"] == "1 alert already assigned that way was left out."
+    assert keep.stored_proposal(proposal["id"])["state"] == "pending"
+
+
+def test_undo_builds_the_inverse_proposal_and_creates_offer_none(keep):
+    """Requirements: REV-79; assistant 7 (A12)."""
+    alerts = keep.alerts(2)
+    _, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
+    assert keep.approve(proposal["id"]).json()["data"]["can_undo"] is True
+    answer = keep.post(f"/proposals/{proposal['id']}/undo")
+    assert answer.status_code == 200, answer.text
+    inverse = answer.json()["data"]["proposal"]
+    assert inverse["state"] == "pending" and inverse["icon"] == "undo"
+    assert inverse["undo_of"] == proposal["id"]
+    assert {item["kind"] for item in inverse["items"]} == {"alert.unassign"}
+    for alert in alerts:  # still needs approval
+        assert keep.alert(alert)["data"]["assignee_id"] == keep.me
+    assert keep.approve(inverse["id"]).json()["data"]["state"] == "applied"
+    for alert in alerts:
+        assert keep.alert(alert)["data"].get("assignee_id") is None
+
+    _, note = keep.propose("propose_alert_note_add", alert_ids=alerts[:1], text="Seen.")
+    assert keep.approve(note["id"]).json()["data"]["can_undo"] is False
+    refused = keep.post(f"/proposals/{note['id']}/undo")
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "nothing_to_undo"
+
+
+# A16: chats and retention ------------------------------------------------------------
+
+
+def test_chat_list_window_and_final_cards(keep, tenant):
+    """Requirements: REV-79; assistant 9 (A16)."""
+    alerts = keep.alerts(1)
+    old = keep.chat()
+    first, proposal = keep.propose("propose_alert_resolve", alert_ids=alerts)
+    keep.approve(proposal["id"])
+    newest = keep.chat()
+    listed = keep.client.get(f"{keep.base()}/chats").json()["data"]
+    ids = [chat["id"] for chat in listed]
+    assert ids.index(newest) < ids.index(first) < ids.index(old)
+    entry = next(chat for chat in listed if chat["id"] == first)
+    assert entry["applied_items"] == 1 and entry["pending_proposals"] == 0
+    assert entry["title"] == "Please do it."
+    detail = keep.client.get(f"{keep.base()}/chats/{first}").json()["data"]
+    assert [m["role"] for m in detail["messages"]] == ["user", "assistant"]
+    assert detail["proposals"][0]["state"] == "applied"
+    assert detail["proposals"][0]["items"][0]["result"] == {"outcome": "applied"}
+
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "UPDATE assistant_chats SET created_at=clock_timestamp()-interval '32 days',"
+            "updated_at=clock_timestamp()-interval '31 days' WHERE id=%s",
+            (old,),
+        )
+    assert old not in [c["id"] for c in keep.client.get(f"{keep.base()}/chats").json()["data"]]
+    assert keep.client.get(f"{keep.base()}/chats/{old}").status_code == 404
+    with keep.db.transaction() as conn:  # hidden, not deleted
+        assert conn.execute("SELECT 1 FROM assistant_chats WHERE id=%s", (old,)).fetchone()
+
+    grant(keep, tenant, keep.me, "edit")
+    other = keep.chat(tenant)
+    assert [c["id"] for c in keep.client.get(f"{keep.base(tenant)}/chats").json()["data"]] == [
+        other
+    ]
+
+
+def test_keep_never_deletes_assistant_rows():
+    """Requirements: REV-79; assistant 9 (A16: no route, query or job deletes chats)."""
+    import keep.assistant
+
+    root = Path(keep.assistant.__file__).parent
+    for path in root.rglob("*.py"):
+        text = path.read_text(encoding="utf-8").lower()
+        assert "delete from assistant" not in text, path
+    api = root.parent
+    for path in api.rglob("*.py"):
+        text = path.read_text(encoding="utf-8").lower()
+        for table in ("assistant_chats", "assistant_messages", "assistant_proposals"):
+            assert f"delete from {table}" not in text, path

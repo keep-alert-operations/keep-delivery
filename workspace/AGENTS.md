@@ -50,6 +50,7 @@ Questions, changes, investigations, reviews and operations all start here.
 | Product areas | `shared-views` | Saved presets and dashboards: definitions, panels, count batches, shared editing and references. |
 | Product areas | `operators` | Operator lifecycle and API keys, Kong gateway policy, synchronous provisioning and shared Grafana routing. |
 | Product areas | `identity-access` | Sign-in and sessions, tenants and roles, grants, directory publication, tenant visibility and assignee eligibility. |
+| Product areas | `assistant` | The in-product assistant: chats, questions, proposals and approval, history marker, chat retention, model endpoint configuration. |
 | Platform | `shared-commands` | Shared mutation rules: request validation, expected revisions, idempotent retries, conflicts and error results. |
 | Platform | `database` | PostgreSQL tables, columns, indexes, RLS and privileges, transactions and lock order, and the migration chain. |
 | Platform | `http-contract` | Product and Ingestion API endpoints, request/response envelopes, errors, OpenAPI generation and the generated client. |
