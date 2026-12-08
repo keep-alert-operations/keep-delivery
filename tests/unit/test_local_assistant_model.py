@@ -95,7 +95,7 @@ def test_assign_flow_searches_then_proposes_the_first_alerts_to_the_user(fake, p
     )
     search, propose, done = replies
     assert [(c.name, c.arguments) for c in search.tool_calls] == [
-        ("search_alerts", {"cel": 'status == "firing" && !acknowledged', "limit": 4})
+        ("search_alerts", {"cel": 'display_status == "firing"', "limit": 4})
     ]
     assert [(c.name, c.arguments) for c in propose.tool_calls] == [
         ("propose_alert_assign", {"alert_ids": [a["id"] for a in alerts[:4]], "assignee_id": ME})

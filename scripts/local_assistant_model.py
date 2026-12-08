@@ -15,7 +15,8 @@ stateless: each request is answered from the latest user message and the tool re
 that followed it in the same request, like a real model would see them.
 
 - "assign 4 firing alerts to me" (any count from 1 to 20; "assign firing alerts to me"
-  means 4): searches with ``status == "firing" && !acknowledged``, then proposes
+  means 4): searches with ``display_status == "firing"`` (firing with no owner, the
+  Feed's Firing), then proposes
   assigning the first N alerts found to the signed-in user (their person ID is read
   from the system prompt), then says the change waits for approval.
 - "how many ... firing": counts firing alerts and answers with the number.
@@ -48,7 +49,7 @@ DEFAULT_PORT = 58093
 DEFAULT_COUNT = 4
 MAX_COUNT = 20
 SLOW_SECONDS = 75
-UNASSIGNED_FIRING = 'status == "firing" && !acknowledged'
+UNASSIGNED_FIRING = 'display_status == "firing"'
 FIRING = 'status == "firing"'
 PERSON = re.compile(r"person ID ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 ASSIGN = re.compile(
