@@ -56,6 +56,18 @@ not pushed, no head pins yet.
 - Review: one round by two independent reviewers. Five frontend findings and
   four backend findings were confirmed, each with a test that failed first, and
   fixed (frontend `fac095c`, api `6b0649a`, delivery `fa828ae`).
+- An independent verifier then re-ran the criteria and found nothing unmet.
+  It named three test gaps, all now closed with tests only:
+  - A14 (api `55c9a7b`): through the real route, the 9th concurrent turn
+    answers 429 `assistant_busy` with `Retry-After: 10`, and other routes keep
+    answering during a turn.
+  - A9 (delivery `c04820f`): proposal-path cases for turning a rule off and a
+    maintenance window on.
+  - A18 (frontend `0528e10`): "via assistant" on preset, dashboard,
+    maintenance and correlation history, the rule warning rows, and the
+    five-minute Feed highlight expiry.
+  Results: keep-api `test_assistant_core.py` 42 passed; configuration integration 13
+  passed; assistant browser specs 39 passed.
 - Smoke on the user's stack, which stays on main at 0071 until the merge
   (`stack_includes_change: no`, by the user's decision): not passed, and
   skipped at the user's request after three runs. Each one was blocked or
