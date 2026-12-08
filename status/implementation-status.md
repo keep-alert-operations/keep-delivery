@@ -18,15 +18,20 @@ and the assertions are unchanged, and no product code changed.
 - The report is not at fault. Its cycles query planned in 6–14 ms and ran in 315–343 ms
   (limit 1.2 s); the assignment history ran in 25 ms (limit 0.7 s). Through the API, on
   the seeded data, the report took 0.76–1.36 s warm.
-- With the change, run alone on three new empty databases: passed at 1.428 s and
-  1.505 s. The third answered 503 `query_deadline`: during a checkpoint, planning the
-  measured call's cycles query took 783 ms, so the query passed its 1.2 s limit. That
-  is the machine's storage, not the query, but three consecutive passes were not shown
-  here. On a fourth new database the whole file had 3 passed and 2 failed under the same
-  load: this case again, on 823 ms of planning for its warm-up call, and
+- With the change, under that load, run alone on three new empty databases: passed at
+  1.428 s and 1.505 s. The third answered 503 `query_deadline`: during a checkpoint,
+  planning the measured call's cycles query took 783 ms, so the query passed its 1.2 s
+  limit. On a fourth new database the whole file had 3 passed and 2 failed: this case
+  again, on 823 ms of planning for its warm-up call, and
   `test_report_figures_match_seeded_history`, on `cel_compilation_unavailable` (the
-  native CEL compiler's one-second deadline) while creating a rule. `verify_documents.py`
+  native CEL compiler's one-second deadline) while creating a rule.
+- With the change, once the disk recovered (a new container whose `pg_test_fsync`
+  fdatasync rate had climbed from 1–8/s to 352/s), run alone on three new empty
+  databases one after another: passed at 1.149 s, 0.736 s and 0.931 s (whole runs
+  166–243 s). The whole file was not rerun on the quiet disk. `verify_documents.py`
   reported no document errors; `check_context.py` was not run on this branch.
+
+## 2026-11-19 Noisy presets sound on dashboards (REV-78)
 
 A dashboard sounds the shared REV-58 alarm once while any unmuted Alert count or
 Alert table panel on a noisy preset has matching alerts. Each such panel has a
