@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import pytest
 
-from keep.assistant import approval
+from keep.assistant import approval, store
 from keep.assistant.providers import ModelUnavailable, Reply, ToolCall
 from keep.assistant.runtime import Assistant
 from keep.shared.errors import AppError
@@ -392,6 +392,68 @@ def test_interrupted_approval_stays_approving_and_a_later_retry_finishes(keep, m
     for alert in alerts:
         assert keep.alert(alert)["data"]["assignee_id"] == keep.me
         assert sum(marked(entry, proposal["id"]) for entry in keep.history(alert)) == 1
+
+
+def test_item_committed_before_its_result_was_stored_replays_from_its_receipt(keep, monkeypatch):
+    """Requirements: REV-79; assistant 6 (A8: finished items replay from their receipts).
+
+    The interruption comes after item 2's command committed and before its result was
+    stored in the proposal: the retry runs item 2 again with the same ``command_id``,
+    and the command answers from its own receipt instead of changing the alert twice.
+    """
+    alerts = keep.alerts(4)
+    _, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
+
+    def activity():
+        with keep.db.transaction(keep.tenant) as conn:
+            found = conn.execute(
+                "SELECT alert_id,count(*) AS total,"
+                " count(*) FILTER (WHERE evidence->'context'->>'proposal_id'=%s) AS marked"
+                " FROM alert_activity WHERE tenant_id=%s AND alert_id=ANY(%s::uuid[])"
+                " GROUP BY alert_id",
+                (proposal["id"], keep.tenant, alerts),
+            ).fetchall()
+        return {str(row["alert_id"]): (row["total"], row["marked"]) for row in found}
+
+    before = activity()
+    real = store.record_result
+
+    def interrupted(conn, tenant, proposal_id, index, result):
+        if index == 2:
+            raise AppError("database_unavailable", "Interrupted.", 503)
+        return real(conn, tenant, proposal_id, index, result)
+
+    monkeypatch.setattr(store, "record_result", interrupted)
+    answer = keep.approve(proposal["id"])
+    assert answer.status_code == 503
+    stored = keep.stored_proposal(proposal["id"])
+    assert stored["state"] == "approving"
+    assert [item.get("result") for item in stored["items"]["items"]] == [
+        {"outcome": "applied"},
+        {"outcome": "applied"},
+        None,
+        None,
+    ]
+    # Item 2's command committed although its result was not stored.
+    assert keep.alert(alerts[2])["data"]["assignee_id"] == keep.me
+    monkeypatch.setattr(store, "record_result", real)
+    real_item, ran = approval.run_item, []
+
+    def counting(request, ctx, item):
+        ran.append(item["index"])
+        return real_item(request, ctx, item)
+
+    monkeypatch.setattr(approval, "run_item", counting)
+    finished = keep.approve(proposal["id"])
+    assert finished.status_code == 200, finished.text
+    result = finished.json()["data"]
+    assert result["state"] == "applied"
+    assert [item["result"] for item in result["items"]] == [{"outcome": "applied"}] * 4
+    assert ran == [2, 3]
+    # One activity row per alert, each marked with the proposal: nothing applied twice.
+    assert activity() == {alert: (before.get(alert, (0, 0))[0] + 1, 1) for alert in alerts}
+    for alert in alerts:
+        assert keep.alert(alert)["data"]["assignee_id"] == keep.me
 
 
 def test_retried_message_replays_the_stored_turn(keep):

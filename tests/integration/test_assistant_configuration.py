@@ -453,6 +453,68 @@ def test_dashboard_create_and_resize_with_undo(editor):
     assert restored == {count["id"]: count, table["id"]: table}
 
 
+def test_undo_of_a_resize_restores_where_the_panels_were(editor):
+    """Requirements: REV-79; assistant 5 (layout row) and 7 (edits restore the previous
+    values); dashboards 4.
+
+    A panel at the right edge moves left to grow and pushes its neighbour down; Undo
+    puts both back where they were, not just the old width.
+    """
+    keep = editor
+    payments = preset(keep)
+    left, side, edge = (str(uuid4()) for _ in range(3))
+    board = api(
+        keep,
+        "post",
+        "/dashboards",
+        201,
+        name="Edge layout",
+        panels=[
+            {
+                "id": spot,
+                "title": title,
+                "x": x,
+                "y": 0,
+                "w": 3,
+                "h": 2,
+                "preset_id": payments["id"],
+            }
+            for spot, title, x in ((left, "Left", 0), (side, "Side", 6), (edge, "Edge", 9))
+        ],
+    )["data"]
+
+    def layout():
+        return {
+            p["id"]: p for p in api(keep, "get", f"/dashboards/{board['id']}")["data"]["panels"]
+        }
+
+    before = layout()
+    _, edit = propose(
+        keep, "propose_dashboard_edit_panel", dashboard_id=board["id"], panel_id=edge, w=5
+    )
+    fields = rows(edit["items"][0]["fields"])
+    assert fields["Moves"]["new"] == "“Side” moves to make room"
+    approve(keep, edit)
+    widened = layout()
+    assert {key: widened[edge][key] for key in ("x", "y", "w")} == {"x": 7, "y": 0, "w": 5}
+    assert (widened[side]["x"], widened[side]["y"]) == (6, 2)
+
+    inverse = undo(keep, edit)
+    fields = rows(inverse["items"][0]["fields"])
+    # The Undo card shows the layout it will produce: the earlier one.
+    assert [
+        (p["title"], p["x"], p["y"], p["w"], p["h"], p["state"])
+        for p in fields["Layout"]["new"]["panels"]
+    ] == [
+        ("Left", 0, 0, 3, 2, "same"),
+        ("Side", 6, 0, 3, 2, "changed"),
+        ("Edge", 9, 0, 3, 2, "changed"),
+    ]
+    assert (fields["Width"]["old"], fields["Width"]["new"]) == ("5 columns", "3 columns")
+    approve(keep, inverse)
+    assert layout() == before
+
+
 def test_dashboard_panels_the_assistant_does_not_own_are_carried_byte_for_byte(editor):
     """Requirements: REV-79; assistant 3 (dashboards) and 6; dashboards 3 (REV-57, REV-62)."""
     keep = editor
