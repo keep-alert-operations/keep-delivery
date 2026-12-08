@@ -274,7 +274,15 @@ def test_ninety_day_report_on_twenty_thousand_cycles_is_within_budget(reports, r
     """Requirements: REV-53, N3; incident operations 20; reliability operations 5, 6."""
     client, _, tenant, path = reports
     now = db_now(real_db)
-    with real_db.transaction() as conn:
+    # The bulk load is setup, not the report under test. It runs on its own
+    # connection, outside the 4-second statement limit of an application unit of
+    # work (Database.transaction): one 210,000-row INSERT can exceed that on a slow
+    # disk and cancel the test before the report is measured.
+    with (
+        psycopg.connect(os.environ["KEEP_TEST_DATABASE_URL"], autocommit=True) as conn,
+        conn.transaction(),
+    ):
+        conn.execute("SET LOCAL TIME ZONE 'UTC'")  # As Database.transaction does.
         rows = (
             "SELECT n,md5(%s||n)::uuid AS incident,md5(%s||'c'||n)::uuid AS cycle,"
             "clock_timestamp()-((n%%85)*interval '1 day')-((n%%23)*interval '1 hour') AS opened "

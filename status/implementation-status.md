@@ -1,6 +1,32 @@
 # Implementation status
 
-## 2026-11-19 Noisy presets sound on dashboards (REV-78)
+## 2026-12-08 Incident report budget test seeds outside the API statement limit
+
+Since 2026-10-31, `test_ninety_day_report_on_twenty_thousand_cycles_is_within_budget`
+(REV-53) had failed with `QueryCanceled` before the report was ever measured (see the
+REV-55 and REV-70 entries). It bulk-loaded 20,000 incidents and cycles and about
+210,000 activity rows through `Database.transaction()`, whose 4-second
+`statement_timeout` guards application units of work. The PostgreSQL log named the
+cancelled statement: the 20,000-row `INSERT INTO incidents`. The test now seeds on its
+own connection, in one transaction in UTC. The 2.0 s report budget, the warm-up call
+and the assertions are unchanged, and no product code changed.
+
+- Executed on 2026-12-08 on a host short of memory (29 GB committed on 15.6 GB, Docker's
+  VM mostly paged out), against a disposable PostgreSQL 18.2 container whose fsyncs
+  averaged 0.33–0.45 s. On main `91b6946`, the test run alone failed on the cancelled
+  INSERT. Without the limit, the same seeding statements took 0.3–162 s each.
+- The report is not at fault. Its cycles query planned in 6–14 ms and ran in 315–343 ms
+  (limit 1.2 s); the assignment history ran in 25 ms (limit 0.7 s). Through the API, on
+  the seeded data, the report took 0.76–1.36 s warm.
+- With the change, run alone on three new empty databases: passed at 1.428 s and
+  1.505 s. The third answered 503 `query_deadline`: during a checkpoint, planning the
+  measured call's cycles query took 783 ms, so the query passed its 1.2 s limit. That
+  is the machine's storage, not the query, but three consecutive passes were not shown
+  here. On a fourth new database the whole file had 3 passed and 2 failed under the same
+  load: this case again, on 823 ms of planning for its warm-up call, and
+  `test_report_figures_match_seeded_history`, on `cel_compilation_unavailable` (the
+  native CEL compiler's one-second deadline) while creating a rule. `verify_documents.py`
+  reported no document errors; `check_context.py` was not run on this branch.
 
 A dashboard sounds the shared REV-58 alarm once while any unmuted Alert count or
 Alert table panel on a noisy preset has matching alerts. Each such panel has a
