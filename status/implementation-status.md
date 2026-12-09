@@ -1,5 +1,47 @@
 # Implementation status
 
+## 2026-12-10 Assistant on a real model: an empty last reply keeps the answer (REV-79)
+
+The local stack's assistant was pointed at the Anthropic API with Claude Haiku 5.5
+(`KEEP_LOCAL_ASSISTANT_PROVIDER=anthropic`, `KEEP_LOCAL_ASSISTANT_URL=https://api.anthropic.com`,
+`KEEP_LOCAL_ASSISTANT_MODEL=claude-haiku-5-5`). Ordinary questions then ended with
+"The assistant isn't reachable right now". A loopback relay that logged only the
+shape of each exchange showed why: Haiku called `count_alerts`, wrote its answer
+next to a `suggest_actions` call, and ended the turn with an empty reply, which
+keep-api rejected as `empty_reply` and reported as `assistant_model_unavailable`.
+The turn now answers with the last text the model wrote in it; a turn with no model
+text at all still fails. Merged on 2026-12-10 with merge commits: design #51
+(`be63083`, branch head `3e61911`) and api #35 (`d4b88fc`, branch head `18ff2da`).
+Delivery's pins are unchanged (api `e9d789a`, design `9e8ac4e`).
+
+- Executed on 2026-12-10 on the main keep-api and keep-design checkouts, on the fix branch:
+  - The six new `test_assistant_core.py` tests (both providers): before the fix the
+    two that replay Haiku's pattern failed (`'error' != 'done'`) and the four that
+    guard the no-text failure passed; after it the file passed 48 of 48.
+  - keep-api fast check (`ruff check src tests`, `pytest tests/unit -m "not
+    integration and not compatibility"`): clean, 473 passed. keep-api's own `.venv`
+    lacked eight packages of its lock since REV-79 (24 assistant tests failed on
+    main with `No module named 'httpx2'`); they were installed at the lock's
+    versions with `pip install --no-deps`, keeping the editable keep-domain and
+    keep-contracts.
+  - design `check_docs.py` and delivery `check_context.py`: passed.
+  - Panel on the local stack, API restarted on the branch: "How many alerts are
+    firing right now?" answered "There are 61 firing alerts right now…", the
+    Feed's Firing count; `assistant_turn` logged `answered` (1 step, 2 tool calls).
+  - Smoke run 8c7ca8e1 passed in 121 s: S1 7/7, S2 1/1, S3 1/1 and S4 1/1. Its
+    `stack_includes_change: no` comes from other sessions' work in `.wt\`
+    worktrees; the stack's API ran the fix branch.
+  - CI: both PRs passed their push and pull_request `verify` runs before merging.
+- Local stack note: `local_identity.py environment` passes the provider, address
+  and model on, but not `KEEP_ASSISTANT_API_KEY` or `KEEP_ASSISTANT_CA_FILE`, so a
+  launcher start or restart brings the API up without the key. Restart only the
+  API with the key set in its environment.
+- Not verified:
+  - a turn in which the model prepares a change but writes no text (it still
+    fails as before; not seen with Haiku);
+  - CI on main after the merges;
+  - pins of the fix in delivery.
+
 ## 2026-12-08 Keep assistant (REV-79)
 
 A side panel on every tenant screen (rail tile "Assistant" or Ctrl+/) where a
