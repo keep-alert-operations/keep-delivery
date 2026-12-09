@@ -359,6 +359,23 @@ workers or clear a recovery fence. An existing stack upgraded from the gated
 version follows the one-time steps in
 [local runtime](../local-runtime.md#always-on-correlation-and-maintenance-rev-39).
 
+For UI work alone, the UI profile starts about half the stack:
+
+```powershell
+./scripts/local-runtime.ps1 -Action Start -Profile Ui
+```
+
+It runs PostgreSQL, Elasticsearch, Redis, OpenLDAP, the mock ADAPI, the Product API,
+the UI and the indexer, and stops (never removes) every other Compose service, the
+Ingestion API, the source and correlation workers and local v2. The API and indexer
+run without Kafka or log shipping; search follows UI edits through PostgreSQL
+reconciliation. Sending alerts, correlation, operator changes, Grafana panels, logs
+and metrics do not work, and the smoke baseline needs the full profile (on the UI
+profile it reports `blocked`): readiness there means sign-in and the alert list.
+Start without `-Profile` switches back. Status prints the running profile;
+[local runtime](../local-runtime.md#start-inspect-and-stop) lists the limits and
+what a switch restarts.
+
 Require healthy dependency containers, owned API/UI processes, both `/livez`
 responses 200 and fresh ready worker heartbeats with matching process IDs.
 `wait-workers` checks freshness (15 seconds) and identity; Status alone can show an

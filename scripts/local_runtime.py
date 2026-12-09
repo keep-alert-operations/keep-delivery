@@ -117,11 +117,46 @@ def require_topic_history(settings, kafka, topics, positions, recorded):
         )
 
 
-def probe():
-    from keep.config import Settings
-    from keep.db import Database
+def require_topics(settings, db, cutover):
+    """Wait for Kafka, create missing topics before the cutover, then match recorded history."""
     from confluent_kafka import KafkaException
     from confluent_kafka.admin import AdminClient, NewTopic
+
+    kafka = AdminClient({"bootstrap.servers": settings.kafka_bootstrap})
+    topics = [f"keep.development.alerts.{name}" for name in ("received", "changed")]
+    for _ in range(30):
+        try:
+            metadata = kafka.list_topics(timeout=3)
+            break
+        except KafkaException:
+            time.sleep(1)
+    else:
+        raise RuntimeError("Local Kafka did not become ready")
+    missing = [
+        NewTopic(name, num_partitions=1, replication_factor=1)
+        for name in topics
+        if name not in metadata.topics
+    ]
+    if missing and cutover:
+        # Recreating a topic restarts its offsets under existing replay proof.
+        raise RuntimeError(
+            "Kafka application topics are missing after the recorded cutover: "
+            + ", ".join(topic.topic for topic in missing)
+            + f". Broker storage was lost; follow {RECOVERY}."
+        )
+    if missing:
+        for future in kafka.create_topics(missing).values():
+            future.result(timeout=15)
+    if cutover:
+        with db.transaction() as conn:
+            positions, recorded = recorded_history(conn, topics)
+        require_topic_history(settings, kafka, topics, positions, recorded)
+
+
+def probe(kafka=True):
+    """Check the stack's stores; without `kafka` (the UI profile) no Kafka client is built."""
+    from keep.config import Settings
+    from keep.db import Database
     from elasticsearch import Elasticsearch
     from redis import Redis
 
@@ -148,37 +183,13 @@ def probe():
         ) as redis:
             if not redis.ping():
                 raise RuntimeError("Redis did not respond")
-        kafka = AdminClient({"bootstrap.servers": settings.kafka_bootstrap})
-        topics = [f"keep.development.alerts.{name}" for name in ("received", "changed")]
-        for _ in range(30):
-            try:
-                metadata = kafka.list_topics(timeout=3)
-                break
-            except KafkaException:
-                time.sleep(1)
-        else:
-            raise RuntimeError("Local Kafka did not become ready")
-        missing = [
-            NewTopic(name, num_partitions=1, replication_factor=1)
-            for name in topics
-            if name not in metadata.topics
-        ]
-        if missing and cutover:
-            # Recreating a topic restarts its offsets under existing replay proof.
-            raise RuntimeError(
-                "Kafka application topics are missing after the recorded cutover: "
-                + ", ".join(topic.topic for topic in missing)
-                + f". Broker storage was lost; follow {RECOVERY}."
-            )
-        if missing:
-            for future in kafka.create_topics(missing).values():
-                future.result(timeout=15)
-        if cutover:
-            with db.transaction() as conn:
-                positions, recorded = recorded_history(conn, topics)
-            require_topic_history(settings, kafka, topics, positions, recorded)
+        if kafka:
+            require_topics(settings, db, cutover)
     finally:
         db.close()
+    if not kafka:
+        print(f"PostgreSQL, Elasticsearch {version} and Redis responded; Kafka skipped (UI profile).")
+        return
     print(
         f"PostgreSQL, Elasticsearch {version}, Redis and Kafka responded; application topics exist"
         + (" and match recorded offsets." if cutover else ".")
@@ -314,15 +325,26 @@ def migrate_search():
     print(f"Migrated {expected} local Elasticsearch documents into the Compose volume.")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("probe", "wait-workers", "migrate-search", "require-kafka-cutover"))
-    args = parser.parse_args()
+    parser.add_argument(
+        "--without-kafka",
+        action="store_true",
+        help="probe only: skip Kafka (the stack's UI profile runs none)",
+    )
+    args = parser.parse_args(argv)
+    if args.without_kafka and args.action != "probe":
+        parser.error("--without-kafka is only valid with probe")
     if args.action == "probe":
-        probe()
+        probe(kafka=not args.without_kafka)
     elif args.action == "require-kafka-cutover":
         require_kafka_cutover()
     elif args.action == "wait-workers":
         wait_workers()
     else:
         migrate_search()
+
+
+if __name__ == "__main__":
+    main()

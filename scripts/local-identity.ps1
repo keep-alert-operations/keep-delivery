@@ -1,8 +1,15 @@
 #Requires -Version 7
 [CmdletBinding()]
-param([ValidateSet('Start', 'Stop', 'Status', 'Refresh')][string]$Action = 'Status', [switch]$Restart)
+param([ValidateSet('Start', 'Stop', 'Status', 'Refresh')][string]$Action = 'Status', [switch]$Restart, [ValidateSet('Full', 'Ui')][string]$Profile = 'Full')
 $ErrorActionPreference = 'Stop'
 if ($Restart -and $Action -ne 'Start') { throw '-Restart is only valid with -Action Start.' }
+if ($PSBoundParameters.ContainsKey('Profile') -and $Action -ne 'Start') { throw '-Profile is only valid with -Action Start.' }
+$profileName = $Profile.ToLowerInvariant()
+. (Join-Path $PSScriptRoot 'local-profile.ps1')
+# The UI profile runs only the Compose services the API, frontend, indexer and sign-in
+# need, and no Ingestion API; every other service is stopped, never removed.
+$uiServices = @('postgres', 'elasticsearch', 'redis', 'openldap')
+$fullOnlyRoles = @('Ingestion')
 $repository = Split-Path -Parent $PSScriptRoot
 $state = Join-Path $repository '.local/identity'
 $python = Join-Path $repository '.venv/Scripts/python.exe'
@@ -51,7 +58,7 @@ function Start-Owned([hashtable]$Definition) {
     if ($Definition.Metrics) { $env:KEEP_METRICS_PORT = $Definition.Metrics } else { Remove-Item Env:KEEP_METRICS_PORT -ErrorAction SilentlyContinue }
     $process = Start-Process -FilePath $Definition.File -ArgumentList $Definition.Arguments -WorkingDirectory $Definition.Directory -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $state "$($Definition.Role).out.log") -RedirectStandardError (Join-Path $state "$($Definition.Role).err.log")
     Remove-Item Env:KEEP_METRICS_PORT -ErrorAction SilentlyContinue
-    $record = [pscustomobject]@{ Role=$Definition.Role; Id=$process.Id; StartTime=$process.StartTime.ToUniversalTime().ToString('o') }
+    $record = [pscustomobject]@{ Role=$Definition.Role; Id=$process.Id; StartTime=$process.StartTime.ToUniversalTime().ToString('o'); Profile=$script:profileName }
     $script:records = @($script:records | Where-Object { $_.Role -ne $Definition.Role }) + @($record)
     Save-Records
 }
@@ -59,6 +66,11 @@ function Start-Owned([hashtable]$Definition) {
 function Import-Environment {
     $values = Get-Content -LiteralPath (Join-Path $state 'app-environment.json') -Raw | ConvertFrom-Json
     foreach ($item in $values.PSObject.Properties) { [Environment]::SetEnvironmentVariable($item.Name, [string]$item.Value, 'Process') }
+    if ($script:profileName -eq 'ui') {
+        # The UI profile runs no Kafka or Fluent Bit: processes started from here get
+        # neither address. app-environment.json itself stays the same for both profiles.
+        Remove-Item Env:KEEP_KAFKA_BOOTSTRAP, Env:KEEP_LOG_SHIP_URL -ErrorAction SilentlyContinue
+    }
 }
 
 function Invoke-DirectoryRefresh([switch]$Bootstrap) {
@@ -104,12 +116,14 @@ try {
     }
     if ($Action -eq 'Status') {
         Invoke-Checked { docker compose -p keep-local-stack -f $compose ps }
-        foreach ($record in $script:records) { Write-Host "$($record.Role): $([bool](Get-OwnedProcess $record))" }
+        foreach ($record in $script:records) { Write-Host "$($record.Role): $([bool](Get-OwnedProcess $record)) profile=$(Get-RecordProfile $record)" }
         return
     }
     if ($Action -eq 'Refresh') {
         # Apply edits to credentials.json users (OpenLDAP) and adapi-directory.json (the
-        # mock), then publish once.
+        # mock), then publish once, in the profile of the running API.
+        $api = @($script:records | Where-Object { $_.Role -eq 'Api' -and (Get-OwnedProcess $_) })
+        if ($api.Count) { $profileName = Get-RecordProfile $api[0] }
         Import-Environment
         Invoke-Checked { & $python scripts/local_identity.py configure }
         Start-Owned $adapi
@@ -123,16 +137,34 @@ try {
     foreach ($record in @($script:records | Where-Object { $_.Role -eq 'Directory' })) { Stop-Owned $record }
     $script:records = @($script:records | Where-Object { $_.Role -ne 'Directory' })
     if (Test-Path -LiteralPath $processFile) { Save-Records }
-    if ($Restart) {
+    # A process started under the other profile carries that profile's environment, so a
+    # Start in another profile restarts them all, like -Restart.
+    $switching = @($script:records | Where-Object { (Get-OwnedProcess $_) -and (Get-RecordProfile $_) -ne $profileName }).Count -gt 0
+    if ($Restart -or $switching) {
         foreach ($record in $script:records) { Stop-Owned $record }
         $script:records = @()
+    }
+    if ($profileName -eq 'ui') {
+        # A full-only process left from an earlier Start stops too.
+        foreach ($record in @($script:records | Where-Object { $_.Role -in $fullOnlyRoles })) { Stop-Owned $record }
+        $script:records = @($script:records | Where-Object { $_.Role -notin $fullOnlyRoles })
+        if (Test-Path -LiteralPath $processFile) { Save-Records }
     }
     Invoke-Checked { & $python scripts/local_identity.py prepare }
     Invoke-Checked { & $python scripts/local_v2.py prepare }
     Invoke-Checked { docker compose -p keep-local-runtime -f $compose stop kafka redis }
     Stop-LegacyIdentityContainers
     Invoke-Checked { docker compose -p keep-local-operators -f deploy/local/operators.compose.yaml stop }
-    Invoke-Checked { docker compose -p keep-local-stack -f $compose up -d }
+    if ($profileName -eq 'ui') {
+        # Stop the others first, to free memory before starting; a Compose service not in
+        # the UI list (a new one too) is full-only. Stopped, never removed: volumes stay.
+        $others = @(docker compose -p keep-local-stack -f $compose config --services | Where-Object { $_ -and $_ -notin $uiServices })
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot list the local Compose services.' }
+        if ($others.Count) { Invoke-Checked { docker compose -p keep-local-stack -f $compose stop @others } }
+        Invoke-Checked { docker compose -p keep-local-stack -f $compose up -d @uiServices }
+    } else {
+        Invoke-Checked { docker compose -p keep-local-stack -f $compose up -d }
+    }
     Invoke-Checked { & $python scripts/local_identity.py database }
     # After migration 0070 and before the first ADAPI publication; a no-op once done.
     Invoke-Checked { & $python scripts/local_identity.py remap }
@@ -150,19 +182,20 @@ try {
         @{ Role='Ingestion'; Metrics='59102'; File=$python; Directory=$repository; Arguments='-m uvicorn keep.ingestion.main:create_app --factory --host 127.0.0.1 --port 58001 --no-access-log' },
         @{ Role='Frontend'; File=$node; Directory=(Join-Path (Split-Path -Parent $repository) 'keep-frontend'); Arguments=('node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3443 --experimental-https --experimental-https-cert "' + (Join-Path $state 'tls/localhost.pem') + '" --experimental-https-key "' + (Join-Path $state 'tls/localhost-key.pem') + '"') }
     )
-    foreach ($definition in $definitions) { Start-Owned $definition }
+    foreach ($definition in @($definitions | Where-Object { $profileName -eq 'full' -or $_.Role -notin $fullOnlyRoles })) { Start-Owned $definition }
     $probe = @'
-import ssl,time,httpx
+import ssl,sys,time,httpx
 from pathlib import Path
+full=sys.argv[1]=='full'
 certificate=Path('.local/identity/tls/localhost.pem')
 with httpx.Client(verify=ssl.create_default_context(cafile=str(certificate)),trust_env=False) as client:
     for attempt in range(60):
         try:
             api=client.get('http://127.0.0.1:58000/livez',timeout=2)
-            ingestion=client.get('http://127.0.0.1:58001/livez',timeout=2)
+            ingestion=client.get('http://127.0.0.1:58001/livez',timeout=2).status_code if full else 200
             ui=client.get('https://localhost:3443/auth/session',timeout=3)
-            if api.status_code==200 and ingestion.status_code==200 and ui.status_code==401:
-                print('Product API, Ingestion API and HTTPS frontend are accepting requests.')
+            if api.status_code==200 and ingestion==200 and ui.status_code==401:
+                print('Product API, Ingestion API and HTTPS frontend are accepting requests.' if full else 'Product API and HTTPS frontend are accepting requests (UI profile: no Ingestion API).')
                 break
         except httpx.HTTPError:
             pass
@@ -170,7 +203,7 @@ with httpx.Client(verify=ssl.create_default_context(cafile=str(certificate)),tru
     else:
         raise SystemExit('API/ingestion/frontend startup failed; inspect .local/identity logs.')
 '@
-    Invoke-Checked { & $python -c $probe }
+    Invoke-Checked { & $python -c $probe $profileName }
     foreach ($record in $script:records) { if (-not (Get-OwnedProcess $record)) { throw "$($record.Role) exited during startup; inspect its local log." } }
     Write-Host 'Keep: https://localhost:3443 | OpenLDAP: ldap://127.0.0.1:58389 | mock ADAPI: http://127.0.0.1:58092'
     Write-Host 'Local usernames and passwords: .local/identity/credentials.json'
