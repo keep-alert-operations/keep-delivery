@@ -8,6 +8,14 @@ function Get-RecordProfile($Record) {
     return $value.ToLowerInvariant()
 }
 
+function Get-RunningProfile([object[]]$Records, [string]$Default) {
+    # The running API's profile; without a running API, another owned process's; else $Default.
+    $owned = @(@($Records) | Where-Object { $_ })
+    $ordered = @($owned | Where-Object { $_.Role -eq 'Api' }) + @($owned | Where-Object { $_.Role -ne 'Api' })
+    if ($ordered.Count) { return Get-RecordProfile $ordered[0] }
+    return $Default
+}
+
 function Get-ProfileSummary([object[]]$Records) {
     $names = @(@($Records) | Where-Object { $_ } | ForEach-Object { Get-RecordProfile $_ } | Sort-Object -Unique)
     if (-not $names.Count) { return 'none running' }

@@ -150,6 +150,9 @@ def test_ui_profile_runs_the_four_ui_services_and_no_ingestion():
     assert powershell_list(IDENTITY, "fullOnlyRoles") == ["Ingestion"]
     # Ingestion's /livez is probed only in the full profile.
     assert "& $python -c $probe $profileName" in IDENTITY
+    # Refresh publishes in the running stack's profile, not the default.
+    refresh = IDENTITY[IDENTITY.index("if ($Action -eq 'Refresh')") :]
+    assert refresh.index("Get-RunningProfile") < refresh.index("Import-Environment")
 
 
 def test_ui_profile_runtime_skips_kafka_and_starts_only_the_indexer():
@@ -196,6 +199,11 @@ $result = [ordered]@{
     onlyUi = Get-ProfileSummary @($ui, $uiLower)
     onlyFull = Get-ProfileSummary @($full, $old)
     mixed = Get-ProfileSummary @($old, $ui, $full, $uiLower)
+    # Refresh follows the running API, or without one any other owned process.
+    runningApi = Get-RunningProfile @($uiLower, $full) 'full'
+    runningNoApi = Get-RunningProfile @($uiLower) 'full'
+    runningOldApi = Get-RunningProfile @($ui, $old) 'ui'
+    runningNone = Get-RunningProfile @() 'full'
 }
 # Only the read-only Status action: a regression must never start or stop a real stack.
 foreach ($launcher in 'local-runtime', 'local-identity') {
@@ -226,6 +234,10 @@ $result | ConvertTo-Json -Compress
     assert result["onlyUi"] == "ui"
     assert result["onlyFull"] == "full"
     assert result["mixed"] == "mixed (full, ui)"
+    assert result["runningApi"] == "full"
+    assert result["runningNoApi"] == "ui"
+    assert result["runningOldApi"] == "full"
+    assert result["runningNone"] == "full"
     for launcher in ("local-runtime", "local-identity"):
         assert result[f"{launcher}-ui"] == "-Profile is only valid with -Action Start."
         assert result[f"{launcher}-full"] == "-Profile is only valid with -Action Start."

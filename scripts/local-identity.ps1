@@ -121,9 +121,8 @@ try {
     }
     if ($Action -eq 'Refresh') {
         # Apply edits to credentials.json users (OpenLDAP) and adapi-directory.json (the
-        # mock), then publish once, in the profile of the running API.
-        $api = @($script:records | Where-Object { $_.Role -eq 'Api' -and (Get-OwnedProcess $_) })
-        if ($api.Count) { $profileName = Get-RecordProfile $api[0] }
+        # mock), then publish once, in the profile of the running stack.
+        $profileName = Get-RunningProfile @($script:records | Where-Object { Get-OwnedProcess $_ }) $profileName
         Import-Environment
         Invoke-Checked { & $python scripts/local_identity.py configure }
         Start-Owned $adapi

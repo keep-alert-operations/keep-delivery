@@ -130,10 +130,10 @@ restarts the managed processes, as `-Restart` does, because each was started wit
 profile's environment; switching to `Full` starts every Compose service again, and
 local v2 when it is configured. Status prints `Profile: ui`, `full`, `mixed (full, ui)`
 (after an interrupted switch: Start the profile you want) or `none running`, and each
-process line names its profile. Stop works the same for both profiles. Kafka sits idle
-while the UI profile runs; a consumer group's committed offsets expire after about a
-week without consumers, and the next full Start's workers can then report a retention
-gap (see [Kafka failure and recovery](runbooks/kafka-first.md#failure-and-recovery)).
+process line names its profile. Stop works the same for both profiles. Kafka stays
+stopped while the UI profile runs; a consumer group's committed offsets expire about a
+week after its consumers stop, and the next full Start's workers can then report a
+retention gap (see [Kafka failure and recovery](runbooks/kafka-first.md#failure-and-recovery)).
 
 The single dependency definition is [`deploy/local/compose.yaml`](../deploy/local/compose.yaml).
 It includes PostgreSQL, Elasticsearch, Redis, Kafka, OpenLDAP, Kong, Kong's
