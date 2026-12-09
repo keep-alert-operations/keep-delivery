@@ -132,6 +132,12 @@ where applicable. Read the following sections when their trigger applies:
 - Use existing local-stack tooling and isolated synthetic fixtures. Inspect processes,
   ports and data before starting/stopping services. Serialize heavy native-CEL,
   frontend build and browser suites. Keep secrets/local state out of Git and reports.
+- The full local stack takes about 7.5 GB of memory. Start it only when the task
+  needs a runtime check. In the final report, say whether it is still running and
+  offer to stop it (`keep-delivery/scripts/local-runtime.ps1 -Action Stop`).
+- Search inside a repository folder (Grep or Glob `path: keep-frontend/src`), not
+  from the workspace root: `.wt` worktrees with `node_modules` and `.venv` make
+  root-wide searches time out.
 - Complete affected producer and consumer work, run required checks, and update
   inaccurate linked guidance in the same change. Report actual revisions/results and
   skipped checks; old evidence is not proof for changed code or production readiness.
@@ -159,12 +165,16 @@ where applicable. Read the following sections when their trigger applies:
   baseline plus impact-based checks; backend changes affecting UI also require
   browser journeys. Report blocked/skipped checks and repair/retest failures.
   Documentation-only changes use documentation/discovery checks.
-- Finish rule: after an app change (anything but docs, CI and agent files), run the
+- Finish rule: after an app change (anything but docs, CI and agent files) in a
+  stack checkout, the main `keep-*` repository the local stack runs from, run the
   `smoke-runner` subagent with the command the smoke gate names before finishing;
-  the gate blocks finishing without a covering run. Handle its result: fix and rerun
-  a failure the change caused, report a stack problem or a block with its reason, and
-  state `stack_includes_change` in the final report. See the runbook's "One command
-  and the finish gate".
+  the gate blocks finishing without a covering run, at most five times per session.
+  A change only in a `.wt/<task>/<repo>` worktree needs no smoke run, because the
+  stack doesn't load it: the gate shows one notice and asks once the change reaches
+  a stack checkout. Say so in the final report. Handle a smoke result: fix and rerun
+  a failure the change caused, report a stack problem or a block with its reason,
+  and state `stack_includes_change` in the final report. See the runbook's "One
+  command and the finish gate".
 - Executed evidence: `keep-delivery/status/implementation-status.md` and `keep-delivery/status/delivery-readiness.md`.
 - Context checks: `python qualification/check_context.py` in delivery.
 - Documentation checks: `python qualification/verify_documents.py` in delivery;

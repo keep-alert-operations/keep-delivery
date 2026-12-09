@@ -1,10 +1,15 @@
 """The smoke finish gate (scripts/smoke_gate.py).
 
-Requirements: smoke-runner plan (.plans/2026-11-18-smoke-runner.md) A10 and A13;
-user decisions of 2026-11-18 (a missing run always sends the agent back, a failed
-or blocked run sends it back once) and 2026-11-19 (Q1: a stop that waits for the
-user's answer is allowed once per code state). The fixtures copy the shapes of
-Claude Code's session transcript and ``subagents/agent-*.meta.json`` files.
+Requirements: smoke-runner plan (.plans/2026-11-18-smoke-runner.md) A13;
+user decisions of 2026-11-18 (a missing run sends the agent back, a failed or
+blocked run sends it back once) and 2026-11-19 (Q1: a stop that waits for the
+user's answer is allowed once per code state); smoke gate load plan
+(.plans/2026-12-09-smoke-gate-worktree-load.md) A1-A6, from the user's 2026-12-09
+retro decision P3. P3 supersedes the earlier A10 (worktree edits are gated like
+stack edits) and the five reminders per code state: a change only in a worktree
+gets one notice per session, and missing-run reminders are capped per session.
+The fixtures copy the shapes of Claude Code's session transcript and
+``subagents/agent-*.meta.json`` files.
 """
 
 from __future__ import annotations
@@ -76,6 +81,14 @@ class Session:
 
     def checkout(self, path: Path | None = None):
         return state.describe(path or self.api)
+
+    def worktree(self, name: str = "task") -> Path:
+        """A ``.wt/<name>/keep-api`` worktree that a tool call named, so it is watched."""
+        tree = self.ws / ".wt" / name / "keep-api"
+        git(self.api, "worktree", "add", "-q", str(tree), "-b", name)
+        pre = self.payload(tool_name="Edit", tool_input={"file_path": str(tree / "src/app.py")})
+        assert gate.on_pre_tool_use(pre, self.ws) is None
+        return tree
 
     def report(self, result="passed", version=None, checkouts=None) -> str:
         run_id = str(uuid4())
@@ -237,14 +250,86 @@ def test_a_missing_run_blocks_every_stop_up_to_the_safety_limit(session):
     assert not is_block(result) and "reminders" in result["systemMessage"]
 
 
-def test_an_edit_in_a_worktree_named_by_a_tool_counts(session):
-    """A10: a root session editing .wt/<task>/<repo> is gated too."""
-    worktree = session.ws / ".wt/task/keep-api"
-    git(session.api, "worktree", "add", "-q", str(worktree), "-b", "task")
-    target = worktree / "src/app.py"
-    pre = session.payload(tool_name="Edit", tool_input={"file_path": str(target)})
-    assert gate.on_pre_tool_use(pre, session.ws) is None
-    session.edit(path=target)
+def test_reminders_are_capped_per_session_across_code_states(session):
+    """A4, A5: five reminders per session, not per code state; one notice, then silence.
+
+    Requirements: smoke gate load plan A4 and A5; retro P3 (2026-12-09).
+    """
+    for value in range(2, 2 + gate.MAX_MISSING_BLOCKS):
+        session.edit(f"value = {value}\n")
+        assert is_block(session.stop())
+    session.edit("value = 100\n")
+    result = session.stop()
+    assert not is_block(result) and "reminders" in result["systemMessage"]
+    session.edit("value = 101\n")
+    assert session.stop() is None
+    assert session.stop() is None
+
+
+def test_counts_from_an_older_state_file_add_up(session):
+    """A6: a session file the earlier gate wrote (counts per code state) keeps working.
+
+    Requirements: smoke gate load plan A6.
+    """
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["missing_blocks"] = {"0123456789abcdef": gate.MAX_MISSING_BLOCKS - 1}
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    session.edit()
+    assert is_block(session.stop())
+    result = session.stop()
+    assert not is_block(result) and "reminders" in result["systemMessage"]
+
+
+# ------------------------------------------------------------- worktrees outside the stack
+
+
+def test_a_worktree_only_change_gets_one_notice_per_session(session):
+    """A1: a change only in .wt/<task>/<repo> isn't in the running stack, so it never blocks.
+
+    Requirements: smoke gate load plan A1; retro P3 (2026-12-09), which supersedes
+    the smoke-runner plan's A10 (a root session editing .wt/<task>/<repo> is gated).
+    """
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    first = session.stop()
+    assert not is_block(first)
+    assert str(worktree) in first["systemMessage"]
+    assert "stack checkout" in first["systemMessage"]
+    assert session.stop() is None
+    session.edit("value = 3\n", path=worktree / "src/app.py")
+    assert session.stop() is None
+    other = session.worktree("other")
+    session.edit(path=other / "src/app.py")
+    assert session.stop() is None
+
+
+def test_a_mixed_change_is_gated_on_the_stack_checkouts_only(session):
+    """A3: worktree content neither needs nor invalidates a covering run.
+
+    Requirements: smoke gate load plan A3 (decision D2); retro P3 (2026-12-09).
+    """
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.edit()
+    result = session.stop()
+    assert is_block(result)
+    assert str(session.api) in result["reason"]
+    assert str(worktree) not in result["reason"]
+    session.subagent(session.report())  # covers the stack checkout only
+    assert session.stop() is None
+    session.edit("value = 3\n", path=worktree / "src/app.py")
+    assert session.stop() is None
+
+
+def test_a_checkout_git_cannot_describe_counts_as_in_the_stack(session, monkeypatch):
+    """D1: when the gate can't tell where a checkout belongs, it keeps blocking.
+
+    Requirements: smoke gate load plan D1.
+    """
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    monkeypatch.setattr(state, "describe", lambda _root: None)
     result = session.stop()
     assert is_block(result) and str(worktree) in result["reason"]
 
