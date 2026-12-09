@@ -10,10 +10,14 @@ the user approves; each item then runs as the normal Keep command under the
 user's role at approval time, and history marks it "via assistant". Chats are
 kept per user and tenant, hidden after 30 days, and deleted only by the
 operating team as `keep_assistant_retention`. Off unless `KEEP_ASSISTANT_*` is
-set. Migration 0072. Branch `feat/keep-assistant` in design (from `5290d91`),
-domain (`c3d2143`), migrations (`cca6371`), api (`4f22656`), contracts
-(`d849fcf`), frontend (`7b390ad`) and delivery (`91b6946`); committed locally,
-not pushed, no head pins yet.
+set. Migration 0072. Merged to main on 2026-12-09 with merge commits in all 11
+repositories: design #50, domain #36, migrations #20, contracts #25, api #34,
+frontend #49 and delivery #70. Ingestion #29, processor #28, correlation #27
+and indexer #32 only re-pin keep-domain, because this lock holds one
+keep-domain revision. Delivery pins the branch heads: design `9e8ac4e`, domain
+`5910ef3`, migrations `f18c0a1`, contracts `144b9f2`, api `e9d789a`, ingestion
+`5db6eee`, processor `afdcd01`, correlation `2149749`, indexer `04b6385` and
+frontend `6a33047`.
 
 - Executed on 2026-12-07/08 on the branch code in `.wt/assistant/` worktrees,
   with PostgreSQL tests on a disposable PostgreSQL 18.2 container:
@@ -68,19 +72,34 @@ not pushed, no head pins yet.
     five-minute Feed highlight expiry.
   Results: keep-api `test_assistant_core.py` 42 passed; configuration integration 13
   passed; assistant browser specs 39 passed.
-- Smoke on the user's stack, which stays on main at 0071 until the merge
-  (`stack_includes_change: no`, by the user's decision): not passed, and
-  skipped at the user's request after three runs. Each one was blocked or
-  failed by the stack: the host was short of memory, the Docker VM was paged
-  out, and Kafka's controller kept changing.
+- CI on the pinned build (2026-12-08/09): all 11 PRs passed both their push
+  and pull_request runs. Delivery's run includes the locked install, the unit
+  tests, and `workspace.py bootstrap` followed by `check_contracts.py`,
+  `verify_boundaries.py` and `verify_documents.py` on the pinned heads.
+  Frontend's run regenerates `src/lib/generated.ts` from the pinned contracts
+  with no diff.
+- Smoke before the merge, on the user's stack at main and 0071: skipped at the
+  user's request after three runs. Each one was blocked or failed by the stack:
+  the host was short of memory, the Docker VM was paged out, and Kafka's
+  controller kept changing.
   - 366f4ab9: the API's single 5 s `/livez` probe got no answer.
   - 653fb710: the indexer worker had exited after a Kafka session timeout.
   - 8f1c2435: S1 6/7. The `local-editor` sign-in took 5.8 s against the
     test's 5 s, while the API briefly lost Elasticsearch.
-  The covering run is the post-merge redeploy from main.
-- Not verified: CI and the pinned build (M7), a real model endpoint and the
-  production gateway treatments, the internal package mirror carrying openai
-  and anthropic.
+- Smoke after the merge (2026-12-09): the stack was redeployed from main.
+  - The main checkouts were fast-forwarded, and openai and anthropic were
+    installed from keep-api's lock.
+  - `local-runtime.ps1 -Action Start -Restart` migrated `keep_local` to 0072.
+  - Run 80da83fe passed in 163 s: S1 7/7, S2 1/1, S3 1/1 and S4 1/1.
+  - Its `stack_includes_change: no` comes from other sessions' unmerged work
+    outside the stack checkouts. The stack checkouts were the REV-79 merge
+    heads.
+  - The assistant was off on that stack, because `KEEP_LOCAL_ASSISTANT_PROVIDER`
+    was unset.
+- Not verified:
+  - a real model endpoint and the production gateway treatments;
+  - the internal package mirror carrying openai and anthropic;
+  - the assistant on the redeployed local stack.
 
 ## 2026-11-19 Noisy presets sound on dashboards (REV-78)
 
