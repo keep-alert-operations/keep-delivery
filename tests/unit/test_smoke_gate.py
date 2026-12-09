@@ -322,16 +322,28 @@ def test_a_mixed_change_is_gated_on_the_stack_checkouts_only(session):
     assert session.stop() is None
 
 
-def test_a_checkout_git_cannot_describe_counts_as_in_the_stack(session, monkeypatch):
-    """D1: when the gate can't tell where a checkout belongs, it keeps blocking.
+def test_a_main_checkout_reached_through_a_link_still_blocks(session, tmp_path):
+    """D1: whether a checkout is in the stack doesn't depend on how its path is spelled.
 
-    Requirements: smoke gate load plan D1.
+    Git reports real paths, so a workspace opened through a junction or symlink must
+    not make its main checkouts look like worktrees. Requirements: smoke gate load
+    plan D1 (review round 1).
     """
-    worktree = session.worktree()
-    session.edit(path=worktree / "src/app.py")
-    monkeypatch.setattr(state, "describe", lambda _root: None)
-    result = session.stop()
-    assert is_block(result) and str(worktree) in result["reason"]
+    link = tmp_path / "linked-ws"
+    try:
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(session.ws), str(link))
+        else:
+            link.symlink_to(session.ws, target_is_directory=True)
+    except (ImportError, AttributeError, OSError) as error:
+        pytest.skip(f"this host can't link a directory: {error}")
+    payload = {**session.payload(), "session_id": str(uuid4()), "cwd": str(link)}
+    assert gate.on_session_start(payload, link) is None
+    (link / "keep-api/src/app.py").write_text("value = 2\n", encoding="utf-8")
+    result = gate.on_stop(payload, link)
+    assert is_block(result) and str(link / "keep-api") in result["reason"]
 
 
 def test_a_shell_command_naming_a_worktree_baselines_it(session):

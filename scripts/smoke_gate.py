@@ -456,13 +456,14 @@ def smoke_command(workspace: Path) -> str:
 
 
 def in_stack(path: Path) -> bool:
-    """True unless git shows ``path`` is a worktree rather than its repository's main checkout.
+    """False only for a git worktree, whose ``.git`` is a file; the stack runs from main checkouts.
 
-    The local stack runs from the main checkouts. When git can't tell, the checkout
+    A main checkout's ``.git`` is a directory, the rule ``smoke_state.main_checkouts``
+    and ``smoke.py`` use. It holds however the workspace path is spelled (a junction,
+    a short name), unlike comparing with the real path git reports. Anything else
     counts as in the stack, so the gate keeps asking for a smoke run.
     """
-    checkout = smoke_state.describe(path)
-    return checkout is None or checkout.main
+    return not (path / ".git").is_file()
 
 
 def load_report(workspace: Path, run_id: str) -> dict | None:
