@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -505,6 +506,70 @@ def test_the_fingerprint_keeps_through_a_commit_of_the_same_content(repo):
     assert state.fingerprint(repo) == dirty
     git(repo.path, "commit", "-q", "-m", "change")
     assert state.fingerprint(repo) == dirty
+
+
+def test_a_dirty_crlf_stored_file_hashes_like_its_commit(tmp_path):
+    """A10: a dirty file stored with CRLF gets the blob id ``git add`` would commit.
+
+    Requirements: smoke-runner plan A10; development runbook, "One command and
+    the finish gate" (committing tested content keeps it covered).
+
+    With ``core.autocrlf=true`` and ``* text=auto``, ``git add`` keeps CRLF for a
+    file whose index blob already holds CRLF, while ``git hash-object`` would
+    normalize it to LF. The real index stays untouched.
+    """
+    origin = tmp_path / "keep-delivery"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    git(origin, "config", "user.email", "smoke@example.invalid")
+    git(origin, "config", "user.name", "Smoke test")
+    git(origin, "config", "core.autocrlf", "false")
+    (origin / "scripts").mkdir()
+    (origin / "scripts/run.ps1").write_bytes(b"one\r\ntwo\r\n")
+    git(origin, "add", ".")
+    git(origin, "commit", "-q", "-m", "crlf stored")
+    (origin / ".gitattributes").write_bytes(b"* text=auto\n")
+    git(origin, "config", "core.autocrlf", "true")
+    git(origin, "add", ".gitattributes")
+    git(origin, "commit", "-q", "-m", "attributes")
+    clone = tmp_path / "clone/keep-delivery"
+    git(tmp_path, "clone", "-q", "-c", "core.autocrlf=true", str(origin), str(clone))
+    git(clone, "config", "user.email", "smoke@example.invalid")
+    git(clone, "config", "user.name", "Smoke test")
+
+    edited = b"one\r\ntwo changed\r\n"
+    (origin / "scripts/run.ps1").write_bytes(edited)
+    index = origin / ".git/index"
+    index_before = index.read_bytes()
+    dirty = state.fingerprint(state.describe(origin))
+    assert index.read_bytes() == index_before
+
+    (clone / "scripts/run.ps1").write_bytes(edited)
+    git(clone, "add", "scripts/run.ps1")
+    git(clone, "commit", "-q", "-m", "change")
+    eol = subprocess.run(
+        ["git", "-C", str(clone), "ls-files", "--eol", "scripts/run.ps1"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert eol.startswith("i/crlf")
+    assert state.fingerprint(state.describe(clone)) == dirty
+
+
+def test_a_same_size_rewrite_in_the_same_tick_changes_the_fingerprint(repo):
+    """A racily clean entry (mtime not older than the index) is re-read, as git add does.
+
+    Requirements: development runbook, "One command and the finish gate" (any
+    content change counts as an app change).
+    """
+    app = repo.path / "src/app.py"
+    before = state.fingerprint(repo)
+    stamp = app.stat().st_mtime_ns
+    os.utime(repo.path / ".git/index", ns=(stamp, stamp))
+    app.write_text("value = 9\n", encoding="utf-8")
+    os.utime(app, ns=(stamp, stamp))
+    assert state.fingerprint(repo) != before
 
 
 def test_the_fingerprint_changes_with_app_content_and_deletions(repo):

@@ -8,8 +8,9 @@ are covered. Both use this module, so they always agree on what changed.
   ``keep-design``: a main child repository or one of its git worktrees.
 * An *app change* is a content change outside the excluded paths below. Docs,
   CI files and agent files don't need a smoke run.
-* The *fingerprint* is a SHA-256 over ``path -> blob hash`` of the working tree
-  (tracked and untracked, not ignored). It depends on content only, so a commit
+* The *fingerprint* is a SHA-256 over ``path -> blob id`` of the working tree
+  (tracked and untracked, not ignored), each blob id being the one ``git add``
+  would store, line-ending rules included. It depends on content only, so a commit
   of already-tested content keeps the fingerprint. ``ALGORITHM_VERSION`` changes
   whenever the algorithm or the excluded paths change, which invalidates older
   reports.
@@ -24,7 +25,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 
 ALGORITHM_VERSION = 1
 NON_APP_REPOS = frozenset({"keep-design"})
@@ -63,7 +66,8 @@ def is_app_path(repo: str, path: str) -> bool:
     return True
 
 
-def git(root: Path, *args: str, stdin: str | None = None) -> str:
+def git(root: Path, *args: str, stdin: str | None = None, env: dict[str, str] | None = None) -> str:
+    """Run git in ``root``; ``env`` adds variables to this process's environment."""
     result = subprocess.run(
         ["git", "-C", str(root), *args],
         input=stdin,
@@ -73,6 +77,7 @@ def git(root: Path, *args: str, stdin: str | None = None) -> str:
         errors="surrogateescape",
         timeout=_GIT_TIMEOUT,
         check=False,
+        env={**os.environ, **env} if env else None,
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -172,24 +177,57 @@ def _changed_paths(root: Path) -> list[str]:
     return [entry[3:] for entry in output.split("\0") if len(entry) > 3]
 
 
-def fingerprint(checkout: Checkout) -> str:
-    """Content fingerprint of the checkout's app files (see the module docstring)."""
-    root = checkout.path
+def _index_blobs(root: Path, env: dict[str, str] | None = None) -> dict[str, str]:
     blobs: dict[str, str] = {}
-    for entry in git(root, "ls-files", "-s", "-z").split("\0"):
+    for entry in git(root, "ls-files", "-s", "-z", env=env).split("\0"):
         if "\t" not in entry:
             continue
         meta, path = entry.split("\t", 1)
         blobs[path] = meta.split()[1]
+    return blobs
+
+
+def _staged_blobs(root: Path, paths: list[str]) -> dict[str, str]:
+    """``path -> blob id`` of the index as it would be after ``git add`` of ``paths``.
+
+    The paths are staged into a throwaway copy of the index with ``--info-only``,
+    so git applies its own conversion rules while the real index and the object
+    store stay untouched. ``git hash-object`` can't do this: it doesn't read the
+    index, so under ``text=auto`` it converts CRLF to LF even for a file whose
+    index blob holds CRLF, which ``git add`` keeps.
+    """
+    if not paths:
+        return _index_blobs(root)
+    index = git(root, "rev-parse", "--path-format=absolute", "--git-path", "index").strip()
+    with tempfile.TemporaryDirectory(prefix="keep-smoke-", ignore_cleanup_errors=True) as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        if Path(index).is_file():
+            # copy2 keeps the index's mtime, which git's racy-entry check needs:
+            # a fresh mtime would make a same-size rewrite in the same tick look
+            # unchanged, and keep its old blob id.
+            shutil.copy2(index, env["GIT_INDEX_FILE"])
+        git(
+            root,
+            "update-index",
+            "--add",
+            "--info-only",
+            "-z",
+            "--stdin",
+            stdin="\0".join(paths) + "\0",
+            env=env,
+        )
+        return _index_blobs(root, env)
+
+
+def fingerprint(checkout: Checkout) -> str:
+    """Content fingerprint of the checkout's app files (see the module docstring)."""
+    root = checkout.path
     changed = _changed_paths(root)
     present = [path for path in changed if (root / path).is_file()]
+    blobs = _staged_blobs(root, present)
     for path in changed:
         if path not in present:
             blobs.pop(path, None)
-    if present:
-        hashes = git(root, "hash-object", "--stdin-paths", stdin="\n".join(present) + "\n")
-        for path, blob in zip(present, hashes.split(), strict=True):
-            blobs[path] = blob
     digest = hashlib.sha256()
     for path in sorted(blobs):
         if is_app_path(checkout.repo, path):
