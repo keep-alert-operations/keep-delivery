@@ -165,16 +165,22 @@ where applicable. Read the following sections when their trigger applies:
   baseline plus impact-based checks; backend changes affecting UI also require
   browser journeys. Report blocked/skipped checks and repair/retest failures.
   Documentation-only changes use documentation/discovery checks.
-- Finish rule: after an app change (anything but docs, CI and agent files) in a
-  stack checkout, the main `keep-*` repository the local stack runs from, run the
-  `smoke-runner` subagent with the command the smoke gate names before finishing;
-  the gate blocks finishing without a covering run, at most five times per session.
-  A change only in a `.wt/<task>/<repo>` worktree needs no smoke run, because the
-  stack doesn't load it: the gate shows one notice and asks once the change reaches
-  a stack checkout. Say so in the final report. Handle a smoke result: fix and rerun
-  a failure the change caused, report a stack problem or a block with its reason,
-  and state `stack_includes_change` in the final report. See the runbook's "One
-  command and the finish gate".
+- Finish rule: after an app change (anything but docs, CI and agent files), in a
+  worktree or a main checkout, run smoke S1–S4 on GitHub before finishing, in the
+  background (`run_in_background`), and finish after it ends:
+  `& "<root>\keep-delivery\.venv\Scripts\python.exe" "<root>\keep-delivery\scripts\smoke_remote.py" run --workspace "<root>" --checkout "<checkout>"`,
+  the form bootstrap allows without a prompt. Use one run per task folder
+  (`.wt/<task>/` or the workspace root), with a `--checkout` for each checkout you
+  changed there. It tests uncommitted work and starts nothing on this computer.
+  The smoke gate blocks finishing until a passing run covers what this session
+  changed with its edit tools, and names the exact commands, at most five times per
+  session. If you changed app code only through shell commands, run the remote
+  smoke yourself; the gate doesn't ask. Run the local stack's smoke only when the
+  user asks for it.
+  Handle a smoke result: fix and rerun a failure the change caused, report GitHub
+  trouble (`blocked`) or a stack problem with its reason, and state
+  `stack_includes_change` in the final report. See the runbook's "Run smoke on
+  GitHub (the default)" and "The finish gate".
 - Executed evidence: `keep-delivery/status/implementation-status.md` and `keep-delivery/status/delivery-readiness.md`.
 - Context checks: `python qualification/check_context.py` in delivery.
 - Documentation checks: `python qualification/verify_documents.py` in delivery;
@@ -189,6 +195,6 @@ import beside it. Reconcile root edits before running delivery's
 and canonical copies consistent. The context index above is generated from the
 catalog by `context.py render`; edit the catalog, not the block. Generic workflow
 skills (planning, verification, review) stay in the global agent setup. Bootstrap
-also installs the `smoke-runner` subagent, the smoke gate hooks and one allow rule
-from `workspace/.claude/`. The context layer itself changes project navigation, not
-model selection, native permissions or hooks.
+also installs the smoke gate hooks, the allow rules for the smoke commands and the
+`smoke-runner` subagent for local runs from `workspace/.claude/`. The context layer
+itself changes project navigation, not model selection, native permissions or hooks.

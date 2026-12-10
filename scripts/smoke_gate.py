@@ -329,7 +329,7 @@ def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
             repo = (known["baselines"].get(key) or {}).get("repo") if known else None
         if repo and app_edit(root, repo, path):
             marks.add(key)
-    if not found and not marks:
+    if known is not None and not found and not marks:
         return None
 
     def merge(state: dict) -> None:

@@ -511,8 +511,8 @@ def test_the_fingerprint_keeps_through_a_commit_of_the_same_content(repo):
 def test_a_dirty_crlf_stored_file_hashes_like_its_commit(tmp_path):
     """A10: a dirty file stored with CRLF gets the blob id ``git add`` would commit.
 
-    Requirements: smoke-runner plan A10; development runbook, "One command and
-    the finish gate" (committing tested content keeps it covered).
+    Requirements: smoke-runner plan A10; development runbook, "The finish gate"
+    (committing tested content keeps it covered).
 
     With ``core.autocrlf=true`` and ``* text=auto``, ``git add`` keeps CRLF for a
     file whose index blob already holds CRLF, while ``git hash-object`` would
@@ -560,8 +560,8 @@ def test_a_dirty_crlf_stored_file_hashes_like_its_commit(tmp_path):
 def test_a_same_size_rewrite_in_the_same_tick_changes_the_fingerprint(repo):
     """A racily clean entry (mtime not older than the index) is re-read, as git add does.
 
-    Requirements: development runbook, "One command and the finish gate" (any
-    content change counts as an app change).
+    Requirements: development runbook, "The finish gate" (any content change
+    counts as an app change).
     """
     app = repo.path / "src/app.py"
     before = state.fingerprint(repo)
