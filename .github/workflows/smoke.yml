@@ -13,8 +13,6 @@ on:
       commits:
         description: JSON object with the exact commit of every repository
         required: true
-  push: # TEMPORARY, until this file is on main and can be dispatched
-    branches: [feat/remote-smoke]
 permissions:
   contents: read
 jobs:
