@@ -523,8 +523,11 @@ def test_approve_returns_the_revisions_the_next_bulk_command_needs(keep, change)
     assert replay.json()["data"] == answer.json()["data"]
     latest = replay.json()["meta"]["alert_revisions"]
     assert latest == revisions(keep, selected) and latest != current
+    # With nothing selected, the alerts on the card are still answered.
     plain = keep.approve(proposal["id"], command_id=body["command_id"])
-    assert plain.status_code == 200 and "alert_revisions" not in plain.json()["meta"]
+    on_card = [] if change == "link" else changed
+    assert plain.status_code == 200
+    assert plain.json()["meta"].get("alert_revisions", {}) == revisions(keep, on_card)
     stored = json.dumps(keep.stored_proposal(proposal["id"]), default=str)
     assert "alert_revisions" not in stored and "selected_alert_ids" not in stored
 
