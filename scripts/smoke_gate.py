@@ -44,6 +44,7 @@ Standard library only.
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -738,11 +739,14 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
     changed: dict[str, str] = {}
     paths: dict[str, str] = {}
     unmarked: list[str] = []
+    vanished: dict[str, dict] = {}
     for key, base in state["baselines"].items():
         if key not in edited and noticed:
             continue
         checkout = smoke_state.Checkout(Path(base["path"]), base["repo"], False)
         if not checkout.path.is_dir():
+            if key in edited:
+                vanished[key] = base  # such as a worktree removed after the edit
             continue
         try:
             current = smoke_state.fingerprint(checkout)
@@ -759,7 +763,65 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
     if unmarked and update(workspace, session, add_once("notified", "unmarked")):
         notice = unmarked_message(unmarked)
     result = judge(payload, workspace, session, changed, paths) if changed else None
+    if result is None and vanished:
+        result = judge_vanished(workspace, session, state, vanished)
     return with_notice(result, notice)
+
+
+def changed_row(rows, key: str, baseline_fingerprint: str) -> bool:
+    """True when a row tested this checkout with content other than its baseline."""
+    return any(
+        isinstance(row, dict)
+        and row.get("key") == key
+        and row.get("fingerprint") != baseline_fingerprint
+        for row in rows or []
+    )
+
+
+def epoch(text) -> float:
+    try:
+        return datetime.fromisoformat(str(text)).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def judge_vanished(workspace: Path, session: str, state: dict, vanished: dict[str, dict]):
+    """An edited checkout that no longer exists can't be fingerprinted.
+
+    It counts as tested when, during this session, a passing GitHub run proved it ran
+    content of it other than the baseline, or such a run is still live. Otherwise the
+    agent is sent back once.
+    """
+    since = float(state.get("created_at") or 0)
+    reports = [
+        r
+        for r in remote_reports(workspace)
+        if r.get("result") == "passed" and proven(r) and epoch(r.get("received_at")) >= since
+    ]
+    runs = [run for run in remote_runs(workspace, time.time()) if run["live"]]
+    untested = [
+        base["path"]
+        for key, base in sorted(vanished.items())
+        if not any(
+            changed_row(item.get("checkouts"), key, base["fingerprint"]) for item in reports + runs
+        )
+    ]
+    if not untested:
+        return None
+    marker = "vanished:" + hashlib.sha256("\0".join(untested).encode()).hexdigest()[:16]
+    if not update(workspace, session, add_once("notified", marker)):
+        return None
+    return {
+        "decision": "block",
+        "reason": (
+            "This session edited app code in " + ", ".join(untested) + ", which no longer "
+            "exists, and no passing smoke run on GitHub tested that change. Recreate the "
+            "checkout from its branch and run the smoke command on it, or run "
+            "smoke_remote.py with --main once the work is on main "
+            f'({RUNBOOK}, "Run smoke on GitHub (the default)"). Otherwise say in your reply '
+            "why it wasn't tested. This message is shown once."
+        ),
+    }
 
 
 def judge(
@@ -840,14 +902,12 @@ def judge(
         return {"decision": "block", "reason": failure_message(workspace, shown, missing)}
     root_group = next((g for g in missing if g["root"]), None)
     if root_group is not None and local["problems"]:
-        if update(workspace, session, add_once("notified", f"format:{digest}")):
-            return {
-                "decision": "block",
-                "reason": "Smoke gate can't read this session's subagent files ("
-                + "; ".join(local["problems"][:3])
-                + "), so it can't confirm a smoke run. Tell the user; the next stop is allowed.",
-            }
-        missing.remove(root_group)
+        # Only local evidence depends on these files; a GitHub run still covers the folder.
+        notes.append(
+            "Smoke gate can't read this session's subagent files ("
+            + "; ".join(local["problems"][:3])
+            + "), so it can't confirm a local smoke-runner run. Tell the user."
+        )
     if not missing:
         return None
 

@@ -789,11 +789,46 @@ def test_a_cli_runner_without_a_finished_flag_counts_once_its_answer_is_written(
     assert is_block(result) and f"Smoke run {failed} failed" in result["reason"]
 
 
-def test_unreadable_subagent_files_block_once_with_the_reason(session):
+def test_unreadable_subagent_files_are_named_but_a_github_run_is_still_asked_for(session):
+    """Only local evidence depends on subagent files; they no longer excuse the remote run.
+
+    Requirements: remote smoke plan step 10 (remote runs need no subagent); review of
+    PR #81: the old "block once, then allow" let a main-checkout change through untested.
+    """
     session.edit()
     session.subagent(session.report(), transcript=False)
     first = session.stop()
     assert is_block(first) and "can't read" in first["reason"]
+    assert remote_line(session, session.api) in first["reason"]
+    assert is_block(session.stop())
+    session.remote_report(session.api)
+    assert session.stop() is None
+
+
+def test_an_edited_worktree_removed_without_a_run_blocks_once(session):
+    """Review of PR #81: removing the worktree must not skip the gate."""
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    git(session.api, "worktree", "remove", "--force", str(worktree))
+    first = session.stop()
+    assert is_block(first) and "no longer exists" in first["reason"]
+    assert str(worktree) in first["reason"]
+    assert session.stop() is None
+
+
+def test_an_edited_worktree_removed_after_a_passing_run_allows(session):
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.remote_report(worktree)
+    git(session.api, "worktree", "remove", "--force", str(worktree))
+    assert session.stop() is None
+
+
+def test_an_edited_worktree_removed_while_its_run_is_live_allows(session):
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.remote_run(worktree)
+    git(session.api, "worktree", "remove", "--force", str(worktree))
     assert session.stop() is None
 
 

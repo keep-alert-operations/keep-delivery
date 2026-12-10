@@ -383,6 +383,10 @@ In a Claude Code session opened at the workspace root (not inside one repository
   stopped, the block message names `smoke_remote.py wait` for its run.
 - **Results.** A passed report allows finishing; a failed, partial or blocked one
   sends the agent back once to handle it.
+- **A removed checkout.** An edited checkout that no longer exists, such as a
+  worktree removed after the work, counts as tested when a passing GitHub run during
+  the session tested changed content of it, or such a run is still live. Otherwise
+  the agent is sent back once.
 - **A missing run** blocks every stop, except once per code state when the agent is
   waiting for the user's answer: its last message says so, or the app's wrap_up is
   blocked on the user. A follow-up question at the end of a finished report doesn't
