@@ -1,4 +1,4 @@
-"""Finish gate for Keep sessions: app changes need a smoke run by the smoke-runner subagent.
+"""Finish gate for Keep sessions: app code this session edited needs a covering smoke run.
 
 Claude Code runs this from the workspace's ``.claude/settings.json`` hooks:
 
@@ -6,31 +6,37 @@ Claude Code runs this from the workspace's ``.claude/settings.json`` hooks:
 
 * ``session-start`` records a content fingerprint of the workspace's app checkouts.
 * ``pre-tool-use`` records one for any other app checkout (such as a ``.wt/<task>/<repo>``
-  worktree) the first time a tool call names it, before the call runs.
-* ``stop`` compares every recorded checkout with its baseline. Only changes in
-  *stack checkouts* count: the main repositories the local stack runs from. A
-  change only in worktrees (such as ``.wt/<task>/<repo>``) can't be in the running
-  stack, so it never blocks; the session gets one notice, and the gate asks once the
-  change reaches a stack checkout. When stack content changed, the session may
-  finish only after a smoke run that covers the current stack content, made in this
-  session by the ``smoke-runner`` subagent on Haiku:
+  worktree) the first time a tool call names it, before the call runs. When the call is
+  an Edit, Write, MultiEdit or NotebookEdit of an app file (``smoke_state.is_app_path``
+  and not ignored by git), it also marks that checkout as *edited by this session*.
+* ``stop`` compares every marked checkout with its baseline. Only those count: content
+  changed by a pull, by another session or only by shell commands never blocks, and the
+  user gets one notice per session about it. Changed checkouts are grouped by *task
+  folder* (``.wt/<task>/`` or the workspace root), and each group needs a smoke run that
+  covers its current content:
 
-  - no covering run: block, naming the subagent and the exact command. The only
-    exception is a stop that waits for the user's answer (its last message says
-    so, or the app's wrap_up is blocked on the user), allowed once per code state.
-    After five such blocks in the session, across code states, the gate gives up:
-    it lets that stop and every later one through, with one notice, so a broken
-    setup can't loop forever;
-  - a covering run that failed, was partial or was blocked: block once with its
-    results, then allow;
-  - a covering run that passed: allow;
-  - a smoke-runner still running, or a live smoke lock: allow without counting.
+  - covered: a ``smoke_remote.py`` report (``source: github`` in ``.local/smoke/reports/``)
+    that passed with ``stack_includes_change: yes``; for the workspace root also a local
+    ``smoke.py`` report whose ``run_id`` a finished ``smoke-runner`` subagent of this
+    session returned on Haiku. A remote run needs no subagent;
+  - in progress, allowed without counting: a ``smoke_remote.py`` client whose record in
+    ``.local/smoke/remote/<run_id>.json`` names a live process and is younger than
+    ``smoke_state.REMOTE_WAIT_SECONDS``; for the root also a running smoke-runner or a
+    live local smoke lock;
+  - a covering run that failed, was partial or was blocked: block once with its results,
+    then allow;
+  - no covering run: block, naming one ``smoke_remote.py run`` command per group. The only
+    exception is a stop that waits for the user's answer (its last message says so, or
+    the app's wrap_up is blocked on the user), allowed once per code state. After five
+    such blocks in the session, across code states, the gate gives up: it lets that stop
+    and every later one through, with one notice, so a broken setup can't loop forever.
 
-The fingerprint is ``smoke_state.fingerprint``, the same one the smoke report
-records, so a commit of tested content stays covered. Session state lives in
-``<workspace>/keep-delivery/.local/smoke/sessions/<session id>.json``; hooks of
-parallel subagents change it under a lock file beside it. The gate never fails a
-hook: on any internal error it lets the call through.
+The fingerprint is ``smoke_state.fingerprint``, the same one the smoke reports record, so
+a commit of tested content stays covered. Session state lives in
+``<workspace>/keep-delivery/.local/smoke/sessions/<session id>.json``; hooks of parallel
+subagents change it under a lock file beside it. A state file written before edit marks
+existed counts nothing until the session's next edit. The gate never fails a hook: on any
+internal error it lets the call through.
 
 Standard library only.
 """
@@ -43,6 +49,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -68,6 +75,19 @@ SYNTHETIC_MODEL = "<synthetic>"  # Claude Code's placeholder for errors and inte
 STATE_LOCK_WAIT_SECONDS = 10
 STATE_LOCK_STALE_SECONDS = 30
 PATH_KEYS = ("file_path", "notebook_path", "path")
+EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
+EDIT_KEYS = ("file_path", "notebook_path")
+# State fields and their empty values; a file from an older gate lacks the newer ones.
+FIELDS = {
+    "baselines": dict,
+    "roots": dict,
+    "missing_blocks": dict,
+    "waiting_allowed": list,
+    "notified": list,
+    "edited": list,
+}
+REPORT_SCAN_LIMIT = 300
+RUNBOOK = "keep-delivery/docs/runbooks/development.md"
 
 
 # ------------------------------------------------------------------ state
@@ -88,7 +108,12 @@ def state_path(workspace: Path, session: str) -> Path:
 
 def load(workspace: Path, session: str) -> dict | None:
     data = smoke_state.read_object(state_path(workspace, session))
-    return data if data and data.get("version") == STATE_VERSION else None
+    if not data or data.get("version") != STATE_VERSION:
+        return None
+    for field, kind in FIELDS.items():
+        if not isinstance(data.get(field), kind):
+            data[field] = kind()  # an older gate's file: no edit marks yet
+    return data
 
 
 def save(workspace: Path, session: str, state: dict) -> None:
@@ -170,11 +195,7 @@ def new_state(workspace: Path) -> dict:
         "version": STATE_VERSION,
         "workspace": str(workspace),
         "created_at": time.time(),
-        "baselines": {},
-        "roots": {},
-        "missing_blocks": {},
-        "waiting_allowed": [],
-        "notified": [],
+        **{field: kind() for field, kind in FIELDS.items()},
     }
 
 
@@ -238,6 +259,44 @@ def named_paths(payload: dict) -> list[str]:
     return found
 
 
+def edited_files(payload: dict) -> set[str]:
+    """Path keys of the files this call's edit tool writes; empty for any other tool."""
+    if payload.get("tool_name") not in EDIT_TOOLS:
+        return set()
+    tool_input = payload.get("tool_input") or {}
+    return {
+        smoke_state.path_key(tool_input[key])
+        for key in EDIT_KEYS
+        if isinstance(tool_input.get(key), str)
+    }
+
+
+def app_edit(root: Path, repo: str, path: Path) -> bool:
+    """True when writing ``path`` changes app content of the checkout at ``root``.
+
+    A file git ignores is not content (``smoke_state.fingerprint`` leaves it out), so
+    editing ``.local/`` doesn't make this session answer for the checkout.
+    """
+    try:
+        relative = os.path.relpath(os.path.abspath(str(path)), str(root)).replace("\\", "/")
+    except ValueError:  # another drive
+        return False
+    if relative in (".", "..") or relative.startswith("../"):
+        return False
+    if not smoke_state.is_app_path(repo, relative):
+        return False
+    try:
+        ignored = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "-q", "--", relative],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return ignored.returncode != 0
+
+
 def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
     session = payload.get("session_id")
     if not session:
@@ -246,19 +305,31 @@ def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
     candidates = [path for path in candidates if smoke_state.inside(path, workspace)]
     if not candidates:
         return None
+    edits = edited_files(payload)
     known = load(workspace, session)
     # Fingerprint new checkouts outside the lock (git can take seconds), then merge.
     found: dict[str, tuple[smoke_state.Checkout | None, str | None]] = {}
+    marks: set[str] = set()
     for path in candidates:
         root = smoke_state.checkout_root(path)
         if root is None or not smoke_state.inside(root, workspace):
             continue
         key = smoke_state.path_key(root)
-        if key in found or (known is not None and key in known["roots"]):
+        if key not in found and (known is None or key not in known["roots"]):
+            checkout = smoke_state.describe(root)
+            found[key] = (checkout, measure(checkout))
+        # Every edit sets the mark, also in a checkout recorded earlier (plan step 10).
+        if smoke_state.path_key(path) not in edits or key in marks:
             continue
-        checkout = smoke_state.describe(root)
-        found[key] = (checkout, measure(checkout))
-    if known is not None and not found:
+        if known is not None and key in known["edited"]:
+            continue
+        if key in found:
+            repo = found[key][0].repo if found[key][0] is not None else None
+        else:
+            repo = (known["baselines"].get(key) or {}).get("repo") if known else None
+        if repo and app_edit(root, repo, path):
+            marks.add(key)
+    if not found and not marks:
         return None
 
     def merge(state: dict) -> None:
@@ -268,6 +339,10 @@ def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
             state["roots"][key] = checkout is not None
             if checkout is not None:
                 record(state, checkout, fingerprint)
+        for key in sorted(marks):
+            # Only a checkout with a baseline from before this edit can be compared.
+            if key in state["baselines"] and key not in state["edited"]:
+                state["edited"].append(key)
 
     # A missing state (the session began before the hooks) gets its baseline now,
     # before this tool call changes anything.
@@ -438,7 +513,7 @@ def running_smoke_task(payload: dict) -> bool:
     return False
 
 
-# ------------------------------------------------------------------ stop
+# ------------------------------------------------------------------ evidence
 
 
 def stack_delivery(workspace: Path) -> Path:
@@ -455,29 +530,100 @@ def smoke_command(workspace: Path) -> str:
     return smoke_state.smoke_command(workspace, stack_delivery(workspace))
 
 
-def in_stack(path: Path) -> bool:
-    """False only for a git worktree, whose ``.git`` is a file; the stack runs from main checkouts.
+def remote_command(workspace: Path, paths: list[str]) -> str:
+    return smoke_state.remote_command(
+        workspace, stack_delivery(workspace), [Path(path) for path in paths]
+    )
 
-    A main checkout's ``.git`` is a directory, the rule ``smoke_state.main_checkouts``
-    and ``smoke.py`` use. It holds however the workspace path is spelled (a junction,
-    a short name), unlike comparing with the real path git reports. Anything else
-    counts as in the stack, so the gate keeps asking for a smoke run.
-    """
-    return not (path / ".git").is_file()
+
+def smoke_dir(workspace: Path) -> Path:
+    return workspace / "keep-delivery/.local/smoke"
 
 
 def load_report(workspace: Path, run_id: str) -> dict | None:
-    report = smoke_state.read_object(
-        workspace / "keep-delivery/.local/smoke/reports" / f"{run_id}.json"
-    )
+    report = smoke_state.read_object(smoke_dir(workspace) / "reports" / f"{run_id}.json")
     return report if report and report.get("run_id") == run_id else None
+
+
+def modified(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def remote_reports(workspace: Path) -> list[dict]:
+    """Reports ``smoke_remote.py`` stored in this workspace, newest files first."""
+    files = sorted(
+        (smoke_dir(workspace) / "reports").glob("*.json"), key=modified, reverse=True
+    )
+    found = []
+    for path in files[:REPORT_SCAN_LIMIT]:
+        report = smoke_state.read_object(path)
+        if report and report.get("source") == "github" and report.get("run_id") == path.stem:
+            found.append(report)
+    return found
+
+
+def remote_runs(workspace: Path, now: float) -> list[dict]:
+    """Records of ``smoke_remote.py`` runs without a result yet; ``live`` while one may come."""
+    runs = []
+    for path in (smoke_dir(workspace) / "remote").glob("*.json"):
+        run = smoke_state.read_object(path)
+        started = run.get("started_at") if run else None
+        if not run or run.get("state") == "finished" or not isinstance(started, (int, float)):
+            continue
+        run["live"] = now - started < smoke_state.REMOTE_WAIT_SECONDS and smoke_state.pid_alive(
+            run.get("pid")
+        )
+        runs.append(run)
+    return runs
+
+
+def local_evidence(payload: dict, workspace: Path, now: float) -> dict:
+    """The local smoke-runner rule, for the main checkouts the local stack runs from."""
+    runners, problems = smoke_runners(payload)
+    lock = stack_delivery(workspace) / ".local/smoke/lock"
+    running = (
+        any(not r["finished"] and r.get("fresh") for r in runners)
+        or bool(smoke_state.lock_holder(lock, now))
+        or running_smoke_task(payload)
+    )
+    reports = []
+    for runner in runners:
+        if runner["finished"] and runner.get("haiku"):
+            for run_id in runner.get("run_ids") or []:
+                report = load_report(workspace, run_id)
+                if report:
+                    reports.append(report)
+    return {
+        "running": running,
+        "problems": problems,
+        "reports": reports,
+        "other_model": any(r["finished"] and not r.get("haiku") for r in runners),
+    }
+
+
+def rows_cover(rows, changed: dict[str, str]) -> bool:
+    recorded = {
+        row.get("key"): row.get("fingerprint") for row in rows or [] if isinstance(row, dict)
+    }
+    return all(recorded.get(key) == fingerprint for key, fingerprint in changed.items())
+
+
+def rows_touch(rows, changed: dict[str, str]) -> bool:
+    return any(isinstance(row, dict) and row.get("key") in changed for row in rows or [])
 
 
 def covers(report: dict, changed: dict[str, str]) -> bool:
     if report.get("algorithm_version") != smoke_state.ALGORITHM_VERSION:
         return False
-    recorded = {row.get("key"): row.get("fingerprint") for row in report.get("checkouts") or []}
-    return all(recorded.get(key) == fingerprint for key, fingerprint in changed.items())
+    return rows_cover(report.get("checkouts"), changed)
+
+
+def proven(report: dict) -> bool:
+    """A remote report counts as a pass only when the runner proved it ran this content."""
+    return (report.get("stack_includes_change") or {}).get("value") == "yes"
 
 
 def results_line(report: dict) -> str:
@@ -488,36 +634,92 @@ def results_line(report: dict) -> str:
     return "; ".join(parts)
 
 
-def missing_message(workspace: Path, changed_paths: list[str], note: str) -> str:
-    lines = [
-        "Smoke run required before you finish: app code changed in "
-        + ", ".join(changed_paths)
-        + ".",
-    ]
-    if note:
-        lines.append(note)
-    lines += [
-        'Run the smoke-runner subagent (Agent tool, subagent_type "smoke-runner") with this prompt:',
-        f"Run: {smoke_command(workspace)}",
-        "It runs S1-S4 on the running local stack in about 3 minutes and returns a table with run_id. "
-        "You may stop while it runs; finish after its result. It never starts services: if the stack "
-        "is down, start it first (keep-delivery/docs/runbooks/development.md, "
-        '"Environment, startup and readiness").',
-        "Then handle the result: fix what your change broke and run it again, or say in your reply why "
-        "a failure can't be fixed now. If you are stopping only to ask the user something, say in your "
-        "last message that you are waiting for their answer.",
-    ]
+def received(report: dict) -> str:
+    return str(report.get("received_at") or report.get("finished_at") or "")
+
+
+# ------------------------------------------------------------------ stop
+
+
+def missing_message(workspace: Path, groups: list[dict], notes: list[str], local: bool) -> str:
+    changed = ", ".join(path for group in groups for path in group["paths"])
+    lines = [f"Smoke run required before you finish: this session changed app code in {changed}."]
+    lines += notes
+    if len(groups) == 1:
+        lines.append(
+            "Run S1-S4 on GitHub with this command, in the background (run_in_background), "
+            "and finish after it ends:"
+        )
+    else:
+        lines.append(
+            "Run S1-S4 on GitHub with these commands, one per task folder, in the background "
+            "(run_in_background), and finish after they end; each folder needs its own passing run:"
+        )
+    lines += [remote_command(workspace, group["paths"]) for group in groups]
+    lines.append(
+        "It uploads a snapshot of the named checkouts, uncommitted edits included, to "
+        "refs/smoke/<run_id> of the public repositories, runs S1-S4 on a GitHub runner in about "
+        "5 minutes, deletes the ref and prints a results table with run_id. It starts nothing on "
+        "this computer. If it refuses (untracked files, other unmerged work in the task folder), "
+        f'do what its message says. See {RUNBOOK}, "Run smoke on GitHub (the default)".'
+    )
+    if local:
+        lines.append(
+            "Only when the user asks for a local run, the main checkouts can instead be tested "
+            'on the running local stack: run the smoke-runner subagent (Agent tool, subagent_type '
+            f'"smoke-runner") with this prompt: Run: {smoke_command(workspace)}'
+        )
+    lines.append(
+        "Then handle the result: fix what your change broke and run it again, or say in your reply "
+        "why a failure can't be fixed now. If you are stopping only to ask the user something, say "
+        "in your last message that you are waiting for their answer."
+    )
     return "\n".join(lines)
 
 
-def outside_message(paths: list[str]) -> str:
-    return (
-        "Smoke gate: app code changed only outside the stack checkouts ("
-        + ", ".join(paths)
-        + "). The local stack runs from the main keep-* repositories, so no smoke run can "
-        "test this change yet; the gate asks for one once it reaches them. "
-        "This notice is shown once per session."
+def failure_message(workspace: Path, failures: list[dict], missing: list[dict]) -> str:
+    lines = []
+    for report in failures:
+        change = report.get("stack_includes_change") or {}
+        lines.append(f"Smoke run {report['run_id']} {report.get('result')}: {results_line(report)}.")
+        if report.get("failed_stage"):
+            lines.append(f"failed stage: {report['failed_stage']}")
+        lines.append(f"stack_includes_change: {change.get('value')} ({change.get('reason')}).")
+        if report.get("source") == "github":
+            lines.append(f"logs: {smoke_dir(workspace) / 'remote' / report['run_id']}")
+    lines.append(
+        "Fix what your change broke and run it again, or say in your reply why it can't be fixed "
+        "now (for example a pre-existing failure, a stack problem or GitHub trouble; don't start "
+        "the local stack instead). This message is shown once."
     )
+    if missing:
+        lines.append("Not tested yet:")
+        lines += [remote_command(workspace, group["paths"]) for group in missing]
+    else:
+        lines.append("The next stop is allowed.")
+    return "\n".join(lines)
+
+
+def unmarked_message(paths: list[str]) -> str:
+    return (
+        "Smoke gate: app code changed in "
+        + ", ".join(paths)
+        + " during this session, but not through this session's edit tools (a pull, another "
+        "session, or shell commands such as a formatter or git apply), so the gate asks for no "
+        "smoke run. If this session made those changes, ask it to run the remote smoke "
+        f'({RUNBOOK}, "Run smoke on GitHub (the default)"). This notice is shown once per session.'
+    )
+
+
+def with_notice(result: dict | None, notice: str | None) -> dict | None:
+    if not notice:
+        return result
+    if result is None:
+        return {"systemMessage": notice}
+    merged = dict(result)
+    earlier = merged.get("systemMessage")
+    merged["systemMessage"] = f"{earlier}\n{notice}" if earlier else notice
+    return merged
 
 
 def on_stop(payload: dict, workspace: Path) -> dict | None:
@@ -531,10 +733,14 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
             return {
                 "systemMessage": "Smoke gate started late in this session; earlier changes are not checked."
             }
+    edited = set(state["edited"])
+    noticed = "unmarked" in state["notified"]
     changed: dict[str, str] = {}
-    paths: list[str] = []
-    outside: list[str] = []
+    paths: dict[str, str] = {}
+    unmarked: list[str] = []
     for key, base in state["baselines"].items():
+        if key not in edited and noticed:
+            continue
         checkout = smoke_state.Checkout(Path(base["path"]), base["repo"], False)
         if not checkout.path.is_dir():
             continue
@@ -544,62 +750,105 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
             continue
         if current == base["fingerprint"]:
             continue
-        if in_stack(checkout.path):
+        if key in edited:
             changed[key] = current
-            paths.append(base["path"])
+            paths[key] = base["path"]
         else:
-            outside.append(base["path"])
-    if not changed:
-        if outside and update(workspace, session, add_once("notified", "outside-stack")):
-            return {"systemMessage": outside_message(outside)}
-        return None
+            unmarked.append(base["path"])
+    notice = None
+    if unmarked and update(workspace, session, add_once("notified", "unmarked")):
+        notice = unmarked_message(unmarked)
+    result = judge(payload, workspace, session, changed, paths) if changed else None
+    return with_notice(result, notice)
+
+
+def judge(
+    payload: dict, workspace: Path, session: str, changed: dict[str, str], paths: dict[str, str]
+) -> dict | None:
+    """The stop decision for the checkouts this session edited and that changed."""
     digest = hashlib.sha256(json.dumps(sorted(changed.items())).encode()).hexdigest()[:16]
+    root = smoke_state.path_key(workspace)
+    groups: dict[str, dict] = {}
+    for key, fingerprint in changed.items():
+        folder = Path(paths[key]).parent
+        group = groups.setdefault(
+            smoke_state.path_key(folder), {"changed": {}, "paths": [], "root": False}
+        )
+        group["root"] = smoke_state.path_key(folder) == root
+        group["changed"][key] = fingerprint
+        group["paths"].append(paths[key])
+    now = time.time()
+    reports = remote_reports(workspace)
+    runs = remote_runs(workspace, now)
+    local = {"running": False, "problems": [], "reports": [], "other_model": False}
+    if any(group["root"] for group in groups.values()):
+        local = local_evidence(payload, workspace, now)
 
-    runners, problems = smoke_runners(payload)
-    lock = stack_delivery(workspace) / ".local/smoke/lock"
-    if any(not r["finished"] and r.get("fresh") for r in runners) or smoke_state.lock_holder(
-        lock, time.time()
-    ):
-        return None
-    if running_smoke_task(payload):
-        return None
+    failures: list[dict] = []
+    missing: list[dict] = []
+    notes: list[str] = []
+    for group in groups.values():
+        mine = group["changed"]
+        if any(run["live"] and rows_cover(run.get("checkouts"), mine) for run in runs):
+            continue
+        if group["root"] and local["running"]:
+            continue
+        covering = [
+            r for r in reports if covers(r, mine) and (r.get("result") != "passed" or proven(r))
+        ]
+        if group["root"]:
+            covering += [r for r in local["reports"] if covers(r, mine)]
+        if covering:
+            latest = max(covering, key=received)
+            if latest.get("result") != "passed":
+                failures.append(latest)
+            continue
+        missing.append(group)
+        for run in runs:
+            if not run["live"] and rows_cover(run.get("checkouts"), mine):
+                wait = smoke_state.remote_wait_command(
+                    workspace, stack_delivery(workspace), str(run.get("run_id"))
+                )
+                notes.append(
+                    f"Smoke run {run.get('run_id')} for this content stopped without a result. "
+                    f"Collect it with: {wait}"
+                )
+        for report in reports:
+            if covers(report, mine) and not proven(report):
+                change = report.get("stack_includes_change") or {}
+                notes.append(
+                    f"Smoke run {report['run_id']} passed but didn't show that it tested this "
+                    f"content: {change.get('reason')}."
+                )
+        older = any(rows_touch(r.get("checkouts"), mine) and not covers(r, mine) for r in reports)
+        if group["root"]:
+            older = older or bool(local["reports"])
+            if local["other_model"]:
+                notes.append("A smoke-runner ran on a model other than Haiku; its run doesn't count.")
+        if older:
+            notes.append(
+                "Your last smoke run covered older code: the code changed after it, or the smoke "
+                "tooling changed."
+            )
 
-    reports = []
-    for runner in runners:
-        if runner["finished"] and runner.get("haiku"):
-            for run_id in runner.get("run_ids") or []:
-                report = load_report(workspace, run_id)
-                if report:
-                    reports.append(report)
-    covering = [report for report in reports if covers(report, changed)]
-    if covering:
-        latest = max(covering, key=lambda r: str(r.get("finished_at") or ""))
-        if latest.get("result") == "passed":
-            return None
-        if not update(
-            workspace, session, add_once("notified", f"result:{digest}:{latest['run_id']}")
-        ):
-            return None
-        change = latest.get("stack_includes_change") or {}
-        return {
-            "decision": "block",
-            "reason": (
-                f"Smoke run {latest['run_id']} {latest.get('result')}: {results_line(latest)}.\n"
-                f"stack_includes_change: {change.get('value')} ({change.get('reason')}).\n"
-                "Fix what your change broke and run the smoke-runner again, or say in your reply why "
-                "it can't be fixed now (for example a pre-existing failure or a stack problem). "
-                "This message is shown once; the next stop is allowed."
-            ),
-        }
-
-    if problems:
+    shown = [
+        report
+        for report in failures
+        if update(workspace, session, add_once("notified", f"result:{digest}:{report['run_id']}"))
+    ]
+    if shown:
+        return {"decision": "block", "reason": failure_message(workspace, shown, missing)}
+    root_group = next((g for g in missing if g["root"]), None)
+    if root_group is not None and local["problems"]:
         if update(workspace, session, add_once("notified", f"format:{digest}")):
             return {
                 "decision": "block",
                 "reason": "Smoke gate can't read this session's subagent files ("
-                + "; ".join(problems[:3])
+                + "; ".join(local["problems"][:3])
                 + "), so it can't confirm a smoke run. Tell the user; the next stop is allowed.",
             }
+        missing.remove(root_group)
+    if not missing:
         return None
 
     if waiting_for_user(payload) and update(
@@ -621,12 +870,11 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
                 "the smoke results."
             }
         return None
-    note = ""
-    if any(r["finished"] and not r.get("haiku") for r in runners):
-        note = "A smoke-runner ran on a model other than Haiku; its run doesn't count."
-    elif reports:
-        note = "Your last smoke run covered older code: the code changed after it, or the smoke tooling changed."
-    return {"decision": "block", "reason": missing_message(workspace, paths, note)}
+    unique = list(dict.fromkeys(notes))
+    return {
+        "decision": "block",
+        "reason": missing_message(workspace, missing, unique, root_group is not None),
+    }
 
 
 # ------------------------------------------------------------------ entry point
