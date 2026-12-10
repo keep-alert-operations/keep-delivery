@@ -4,9 +4,9 @@
 
 The alerts ticked in the Feed or in a preset's results go with each assistant message,
 so "assign them to me" prepares a change for them. After an approval or an Undo they
-stay selected with their current revisions while they still match the list. Branch
-`feat/assistant-selected-alerts` in design, contracts, api, frontend and delivery, not
-merged yet. Delivery pins the heads of those branches.
+stay selected with their current revisions while they still match the list. Merged as
+design #53, contracts #26, api #38, frontend #52 and delivery #79. Delivery pins the
+heads of those branches, which the merge commits keep.
 
 - Executed on 2026-12-10 in worktrees with the change:
   - keep-api unit tests: 512 passed and two native-CEL deadline failures, which passed
@@ -40,6 +40,8 @@ merged yet. Delivery pins the heads of those branches.
     filter that ends in a `//` comment, alerts that left the list stayed selected. The
     real CEL compiler refuses the old search text and accepts the new one, and a test
     without a browser covers it.
+  - CI on the pinned heads: keep-api 516 passed; keep-frontend type check and production
+    build passed; this repository 487 passed, 62 skipped.
 - Not run: the browser tests after that fix, because less than 3 GB of memory was free,
   and the smoke baseline, skipped at the user's request.
 
