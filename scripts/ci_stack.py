@@ -321,6 +321,9 @@ class Stack:
 
     def containers(self) -> None:
         self.run(*COMPOSE, "up", "-d", *SERVICES, timeout=600)
+        # The helpers expect healthy services. Without --no-deps, Compose would also wait for
+        # kong-migrations, which has finished and never becomes healthy.
+        self.run(*COMPOSE, "up", "-d", "--no-deps", "--wait", *SERVICES, timeout=600)
 
     def migrations(self) -> None:
         self.helper("scripts/local_identity.py", "database")

@@ -156,5 +156,5 @@ def test_collect_copies_only_listed_files_without_any_credential(ci, local, tmp_
 
 def test_a_long_log_is_cut_at_a_line_start(ci, tmp_path):
     log = tmp_path / "x.log"
-    log.write_text("secret-at-the-cut\nkept line\n", encoding="utf-8")
+    log.write_bytes(b"secret-at-the-cut\nkept line\n")
     assert ci.tail(log, limit=15) == "kept line\n"
