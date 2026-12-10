@@ -71,10 +71,11 @@ def approve(keep, proposal, state="applied"):
 
 
 def undo(keep, proposal):
+    """Press Undo: the inverse comes back approving and the panel runs it at once."""
     answer = keep.post(f"/proposals/{proposal['id']}/undo")
     assert answer.status_code == 200, answer.text
     inverse = answer.json()["data"]["proposal"]
-    assert inverse["state"] == "pending" and inverse["icon"] == "undo"
+    assert inverse["state"] == "approving" and inverse["icon"] == "undo"
     return inverse
 
 
@@ -437,6 +438,38 @@ def test_conflict_names_who_changed_the_preset(editor):
 
 
 # Dashboards -------------------------------------------------------------------------
+
+
+def test_undo_keeps_what_someone_changed_in_the_preset_since(editor):
+    """Requirements: REV-79; assistant 7 (A12); shared views 3.
+
+    Undo of a preset edit restores the whole definition, so a later change to another
+    field counts too: nothing is replaced and the card says who changed it.
+    """
+    keep = editor
+    stored = preset(keep)
+    _, edit = propose(keep, "propose_preset_edit", preset_id=stored["id"], noisy=True)
+    approve(keep, edit)
+    with as_other_user(keep) as other:
+        grant(keep, keep.tenant, other, "edit")
+        current = api(keep, "get", f"/presets/{stored['id']}")
+        definition = {
+            key: current["data"][key]
+            for key in ("name", "cel", "sort", "columns", "group_by", "noisy")
+        }
+        api(
+            keep,
+            "put",
+            f"/presets/{stored['id']}",
+            expected_revision=current["data"]["revision"],
+            **{**definition, "columns": ["severity", "message"]},
+        )
+    result = approve(keep, undo(keep, edit), "not_applied")
+    outcome = result["items"][0]["result"]
+    assert outcome["code"] == "revision_conflict"
+    assert outcome["reason"].endswith(" before you pressed Undo.")
+    kept = one(keep, "SELECT * FROM presets WHERE id=%s", stored["id"])
+    assert kept["noisy"] is True and kept["columns"] == ["severity", "message"]
 
 
 def test_dashboard_create_and_resize_with_undo(editor):
