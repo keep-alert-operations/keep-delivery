@@ -640,6 +640,21 @@ def login(http):
     return session
 
 
+def provisioned(response):
+    """Check an operator command, which also ends at the gate verify has yet to open.
+
+    The API then has verified every remote resource, keeps the prepared key and answers
+    503 with this code. Every other refusal is an error.
+    """
+    if response.status_code == 503:
+        try:
+            if response.json()["error"]["code"] == "v2_activation_fenced":
+                return
+        except (ValueError, KeyError, TypeError):
+            pass
+    checked(response)
+
+
 def setup_operator():
     """Provision or resume the Local Demo sender.
 
@@ -672,13 +687,13 @@ def setup_operator():
                 "Local Demo Sender"
             )
         if not operator:
-            checked(
+            provisioned(
                 http.post(
                     base, json={"command_id": str(uuid4()), "name": "Local Demo Sender"}
                 )
             )
         elif operator["lifecycle"] != "ready" and operator.get("operation"):
-            checked(
+            provisioned(
                 http.post(
                     base
                     + f"/{operator['id']}/operations/{operator['operation']['id']}/retry",
