@@ -25,6 +25,12 @@ jobs:
             git clone --quiet "$ORGANIZATION/keep-$name.git" "keep-$name"
             echo "keep-$name $(git -C "keep-$name" rev-parse HEAD)"
           done
+      # TEMPORARY, remove once keep-domain main has the fix: ldap3 packs the receive timeout
+      # as an integer on Linux, so 2.0 makes every password sign-in fail there.
+      - name: Temporary sign-in fix in this run's copy of keep-domain
+        run: |
+          sed -i 's/^RECEIVE_TIMEOUT = 2\.0$/RECEIVE_TIMEOUT = 2/' keep-domain/src/keep/identity/login.py
+          git -C keep-domain diff --exit-code --stat && exit 1 || true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
