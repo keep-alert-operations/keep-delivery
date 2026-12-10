@@ -7,9 +7,11 @@ keep-api stores the inverse proposal already `approving`, and the panel finishes
 with the approve route at once. An item someone changed since is not replaced and
 says who changed it; Prepare again still previews and asks. Merged as design #52,
 api #36, frontend #51 and delivery #77. Delivery now pins the merge commits: design
-`cdecde4`, api `817474c` and frontend `aedd47a`. The api and design pins also bring in
-the empty last reply fix (api #35, design #51). The lock changes only the keep-api
-revision.
+`cdecde4`, api `786e1db` and frontend `aedd47a`. The api and design pins also bring in
+the empty last reply fix (api #35, design #51) and its correction (api #37): with an
+Anthropic model, a malformed reply after some text ended the turn as answered. This
+repository's `test_local_assistant_model.py` found it when the pin first moved. The
+lock changes only the keep-api revision.
 
 - Executed on 2026-12-10 on the main checkouts with the change:
   - keep-api fast check (`ruff check src tests`, `pytest tests/unit -m "not
@@ -30,9 +32,12 @@ revision.
   - design `check_docs.py`, delivery `check_context.py` and `verify_documents.py`:
     passed.
   - The same three integration files with the pinned packages (`poetry sync
-    --all-extras` in a clean environment, no editable installs): 55 of 56 passed. The
-    same maintenance test hit the compile limit again (1,013 ms) before reaching Undo;
-    its file then passed 14 of 14.
+    --all-extras` in a clean environment, no editable installs) and api `817474c`,
+    before api #37: 55 of 56 passed. The same maintenance test hit the compile limit
+    again (1,013 ms) before reaching Undo; its file then passed 14 of 14.
+  - This repository's unit suite with the pinned packages and api `786e1db`: 483
+    passed, 63 skipped, 1 failed. `test_maintenance_temporal.py` hit the same compile
+    limit and passed when its file ran alone.
 - Not verified:
   - Undo of incidents, windows, presets, dashboards and rules on the real stack (the
     integration tests cover them);
