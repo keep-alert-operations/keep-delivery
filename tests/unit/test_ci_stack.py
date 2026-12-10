@@ -92,6 +92,7 @@ def test_every_stage_exists_and_an_unexpected_error_names_it(ci, monkeypatch):
 
 @pytest.fixture
 def local(tmp_path):
+    tmp_path = tmp_path / "keep-delivery/.local"
     secrets = {
         "identity/credentials.json": {
             "wrapping_key": "d3JhcHBpbmcta2V5LXZhbHVl",
@@ -120,12 +121,11 @@ def test_collect_copies_only_listed_files_without_any_credential(ci, local, tmp_
     noisy = "\n".join(f"Local Admin used {value} and {json.dumps(value)}" for value in values)
     run = local / "verification/run"
     run.mkdir(parents=True)
-    (local / "smoke").mkdir()
     (local / "ci").mkdir()
     (local / "runtime").mkdir()
     for path in (run / "S1.log", local / "ci/kafka.log", local / "identity/Api.err.log"):
         path.write_text(noisy, encoding="utf-8")
-    (local / "smoke/latest.json").write_text(json.dumps({"note": noisy}), encoding="utf-8")
+    ci.write_report({"run_id": "r", "result": "failed", "note": noisy}, local)
     (run / "S1-playwright.json").write_text(json.dumps({"error": noisy}), encoding="utf-8")
     for private in (
         "identity/app-environment.json",
@@ -135,11 +135,11 @@ def test_collect_copies_only_listed_files_without_any_credential(ci, local, tmp_
         (local / private).write_text(noisy, encoding="utf-8")
 
     output = tmp_path_factory.mktemp("public")
-    ci.collect(output, local)
+    ci.main(["collect", "--root", str(local.parents[1]), "--output", str(output)])
 
     published = {p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()}
     assert published == {
-        "smoke/latest.json",
+        "report.json",
         "verification/run/S1.log",
         "verification/run/S1-playwright.json",
         "ci/kafka.log",
@@ -151,7 +151,7 @@ def test_collect_copies_only_listed_files_without_any_credential(ci, local, tmp_
         for value in values:
             assert value not in text
             assert json.dumps(value)[1:-1] not in text
-    json.loads((output / "smoke/latest.json").read_text(encoding="utf-8"))
+    json.loads((output / "report.json").read_text(encoding="utf-8"))
 
 
 def test_a_long_log_is_cut_at_a_line_start(ci, tmp_path):

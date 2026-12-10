@@ -1,7 +1,8 @@
 """Start the local stack from empty on a disposable Linux CI machine.
 
+    python scripts/ci_stack.py checkout   check out the requested commits under --root
     python scripts/ci_stack.py start      start everything smoke.py needs
-    python scripts/ci_stack.py collect    copy the publishable results to --output
+    python scripts/ci_stack.py collect    write the final report and publishable logs
 
 This is the Linux counterpart of ``local-runtime.ps1``, ``local-identity.ps1`` and
 ``local-v2.ps1`` for a machine that starts with nothing and is thrown away. It calls the
@@ -11,6 +12,10 @@ rename", and writes the same process records, so ``smoke.py`` runs unchanged.
 
 It refuses to run outside CI: it records the offline Kafka cutover and activates the
 local v2 gate, which are reviewed steps on a stack that holds data.
+
+``.github/workflows/smoke.yml`` runs ``checkout`` and ``collect`` from its own commit, so a
+change under test can't alter how a request is checked or what is published. ``start``
+runs from the keep-delivery under test. ``scripts/smoke_remote.py`` starts the workflow.
 
 Every stage has a name. A stage that fails writes a smoke report naming it: ``blocked``
 for a download, ``failed`` for anything the code under test can break. Logs of a public
@@ -38,6 +43,7 @@ import urllib.request
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import smoke  # noqa: E402
 import smoke_state  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +75,10 @@ UI_PORT = "3443"
 PRIVATE_PORT = 58444
 PROOF_PORT = 58446
 BLOCKED_STAGES = frozenset({"images"})
+DEPENDENCY_FILES = frozenset({"pyproject.toml", "poetry.lock", "package.json", "package-lock.json"})
+REQUEST = "smoke-request.json"
+COMMIT = re.compile(r"[0-9a-f]{40}")
+RUN_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 MIN_SECRET = 8  # replacing shorter values would only damage the logs
 SENDER_KEY = re.compile(r"vena_[A-Za-z0-9_-]{20,}")
 LOG_TAIL_BYTES = 200_000
@@ -140,12 +150,73 @@ def tail(path: Path, limit: int = LOG_TAIL_BYTES) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+# --------------------------------------------------------------------- the request
+
+
+def repositories() -> dict[str, str]:
+    """``name -> URL`` of every workspace repository, from this checkout's manifest."""
+    manifest = json.loads((ROOT / "workspace/manifest.json").read_text(encoding="utf-8"))
+    return {name: entry["url"] for name, entry in manifest["repositories"].items()}
+
+
+def read_request(env, names) -> tuple[str | None, dict[str, str]]:
+    """The run ID and exact commits from the workflow's inputs; ValueError when malformed."""
+    run_id, commits = env.get("SMOKE_RUN_ID") or None, env.get("SMOKE_COMMITS") or ""
+    if run_id is None and not commits:
+        # Not started by smoke_remote.py: main everywhere, with the workflow's own commit.
+        run_id, wanted = None, {"keep-delivery": env.get("GITHUB_SHA", "")}
+    else:
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            raise ValueError("the run ID is not a UUID")
+        wanted = json.loads(commits)
+        if not isinstance(wanted, dict) or set(wanted) != set(names):
+            raise ValueError("the request must name each workspace repository once")
+    for name, commit in wanted.items():
+        if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
+            raise ValueError(f"{name}: not a full commit ID")
+    return run_id, wanted
+
+
+def checkout(root: Path, env=os.environ, urls: dict[str, str] | None = None) -> dict:
+    """Clone every repository side by side at the requested commits and record them."""
+    urls = urls or repositories()
+    run_id, wanted = read_request(env, urls)
+    git = smoke_state.git
+    request: dict = {"run_id": run_id, "commits": {}, "fingerprints": {}, "snapshots": []}
+    dependencies = False
+    for name, url in urls.items():
+        path = root / name
+        git(root, "clone", "--quiet", url, str(path))
+        commit = wanted.get(name) or git(path, "rev-parse", "origin/main").strip()
+        try:
+            git(path, "cat-file", "-e", commit + "^{commit}")
+        except RuntimeError:  # a snapshot, which no branch holds
+            git(path, "fetch", "--quiet", "origin", f"refs/smoke/{run_id}")
+        git(path, "checkout", "--quiet", "--detach", commit)
+        head = git(path, "rev-parse", "HEAD").strip()
+        if head != commit:
+            raise ValueError(f"{name} is at {head}, not at the requested {commit}")
+        request["commits"][name] = head
+        if name not in smoke_state.NON_APP_REPOS:
+            # Now, because the install and the dev server write files into the checkouts.
+            request["fingerprints"][name] = smoke_state.fingerprint(
+                smoke_state.Checkout(path, name, True)
+            )
+        changed = git(path, "diff", "--name-only", "origin/main...HEAD").splitlines()
+        if changed:
+            request["snapshots"].append(name)
+            dependencies |= any(Path(item).name in DEPENDENCY_FILES for item in changed)
+    request["dependencies_changed"] = dependencies
+    (root / REQUEST).write_text(json.dumps(request, indent=2), encoding="utf-8")
+    return request
+
+
 # --------------------------------------------------------------------- reports
 
 
-def stage_report(stage: str, reason: str, started: float) -> dict:
+def stage_report(stage: str, reason: str, started: float, result: str | None = None) -> dict:
     """A smoke report for a run whose stack never became ready."""
-    result = "blocked" if stage in BLOCKED_STAGES else "failed"
+    result = result or ("blocked" if stage in BLOCKED_STAGES else "failed")
     note = f"stack stage {stage} {result}: {reason}"
     return {
         "run_id": str(uuid4()),
@@ -156,6 +227,55 @@ def stage_report(stage: str, reason: str, started: float) -> dict:
         "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "scenarios": {
             name: {"result": "blocked", "reason": note} for name in ("S1", "S2", "S3", "S4")
+        },
+    }
+
+
+def final_report(root: Path, steps: dict, started: float) -> dict:
+    """The run's one report: what happened, at which commits, and what the stack ran."""
+    delivery = root / "keep-delivery"
+    request = smoke_state.read_object(root / REQUEST) or {}
+    stages = smoke_state.read_json(delivery / ".local/ci/stages.json") or []
+    report = smoke_state.read_object(delivery / ".local/smoke/latest.json")
+
+    def ok(step: str) -> bool:
+        return (steps.get(step) or {}).get("outcome") == "success"
+
+    if report is None:
+        if not ok("checkout"):
+            report = stage_report(
+                "checkout", "the commits were not checked out", started, "blocked"
+            )
+        elif not ok("python") or not ok("node"):
+            report = stage_report("tools", "Python or Node.js was not set up", started, "blocked")
+        elif not ok("install"):
+            own = bool(request.get("dependencies_changed"))
+            reason = "the install failed" + (" and this change edits dependencies" if own else "")
+            report = stage_report("install", reason, started, "failed" if own else "blocked")
+        else:
+            stage = "smoke" if ok("start") else "start"
+            report = stage_report(stage, "it ended without a report", started)
+    elif report.get("result") == "blocked" and ok("start"):
+        # smoke.py blocks on a stack that isn't ready. Here the stack had just started, so
+        # something in it stopped working.
+        report = {**report, "result": "failed", "failed_stage": "readiness"}
+    python = [
+        name for name in request.get("commits", {}) if (root / name / "pyproject.toml").exists()
+    ]
+    return {
+        **report,
+        "run_id": request.get("run_id") or report["run_id"],
+        "remote": {
+            "commits": request.get("commits", {}),
+            "fingerprints": request.get("fingerprints", {}),
+            "snapshots": request.get("snapshots", []),
+            # keep-delivery is the environment's own project, so it has no package to check.
+            "installed_from_checkout": {
+                name: smoke.editable_source(delivery, name) == smoke_state.path_key(root / name)
+                for name in python
+                if name != "keep-delivery"
+            },
+            "stages": stages,
         },
     }
 
@@ -527,7 +647,8 @@ class Stack:
         "sender",
     )
 
-    def perform(self, stages: tuple[str, ...]) -> None:
+    def perform(self, stages: tuple[str, ...], local: Path = LOCAL) -> None:
+        done: list[dict] = []
         for stage in stages:
             self.stage = stage
             started = time.monotonic()
@@ -538,7 +659,11 @@ class Stack:
                 raise
             except Exception as error:  # noqa: BLE001 - every failure names its stage
                 raise StageError(stage, f"{type(error).__name__}: {error}") from error
-            print(f"{stage} done in {time.monotonic() - started:.0f} s", flush=True)
+            seconds = round(time.monotonic() - started)
+            print(f"{stage} done in {seconds} s", flush=True)
+            done.append({"stage": stage, "seconds": seconds})
+            (local / "ci").mkdir(parents=True, exist_ok=True)
+            (local / "ci/stages.json").write_text(json.dumps(done), encoding="utf-8")
 
 
 def show_failure(stage: str) -> None:
@@ -564,7 +689,7 @@ def show_failure(stage: str) -> None:
 
 def publishable(local: Path) -> list[Path]:
     """The only files that may leave the machine. Anything else under .local may hold keys."""
-    files = [local / "smoke/latest.json"]
+    files = []
     for run in sorted((local / "verification").glob("*")):
         files += sorted(run.glob("*.log")) + sorted(run.glob("*-playwright.json"))
         files += sorted(run.glob("*-artifacts/**/*.png"))
@@ -598,12 +723,31 @@ def collect(output: Path, local: Path = LOCAL) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = parser.add_subparsers(dest="action", required=True)
+    clone = sub.add_parser("checkout", help="check out the requested commits")
+    clone.add_argument("--root", type=Path, required=True)
     sub.add_parser("start", help="start the stack from empty")
-    copy = sub.add_parser("collect", help="copy the publishable results")
+    copy = sub.add_parser("collect", help="write the final report and publishable logs")
+    copy.add_argument("--root", type=Path, required=True)
     copy.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.action == "checkout":
+        try:
+            request = checkout(args.root.resolve())
+        except (ValueError, RuntimeError) as error:
+            print(f"Refused: {error}", file=sys.stderr)
+            return 2
+        for name, commit in request["commits"].items():
+            print(name, commit, "(under test)" if name in request["snapshots"] else "")
+        return 0
     if args.action == "collect":
-        print(f"{collect(args.output)} files collected")
+        root = args.root.resolve()
+        local = root / "keep-delivery/.local"
+        args.output.mkdir(parents=True, exist_ok=True)
+        steps = json.loads(os.environ.get("SMOKE_STEPS") or "{}")
+        report = final_report(root, steps, time.time())
+        text = redact(json.dumps(report, indent=2), secrets_in(local))
+        (args.output / "report.json").write_text(text, encoding="utf-8")
+        print(f"{report['result']}; {collect(args.output, local)} files collected")
         return 0
     if os.environ.get("CI") != "true" or os.name == "nt":
         print(

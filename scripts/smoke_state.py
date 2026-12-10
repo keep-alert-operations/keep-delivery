@@ -34,6 +34,9 @@ NON_APP_REPOS = frozenset({"keep-design"})
 _EXCLUDED_EVERYWHERE = ("docs/", ".github/", ".claude/")
 _EXCLUDED_IN_DELIVERY = ("workspace/", "status/", "qualification/")
 _GIT_TIMEOUT = 60
+# How long smoke_remote.py waits for GitHub, and the gate for smoke_remote.py. The job
+# itself stops after 30 minutes.
+REMOTE_WAIT_SECONDS = 40 * 60
 
 
 @dataclass(frozen=True)
@@ -219,6 +222,20 @@ def _staged_blobs(root: Path, paths: list[str]) -> dict[str, str]:
         return _index_blobs(root, env)
 
 
+def index_blobs(root: Path, env: dict[str, str] | None = None) -> dict[str, str]:
+    """``path -> blob id`` of the checkout's index, or of the one ``env`` names."""
+    return _index_blobs(root, env)
+
+
+def digest(repo: str, blobs: dict[str, str]) -> str:
+    """The fingerprint of ``path -> blob id``, app files only."""
+    result = hashlib.sha256()
+    for path in sorted(blobs):
+        if is_app_path(repo, path):
+            result.update(f"{path}\0{blobs[path]}\n".encode("utf-8", "surrogateescape"))
+    return f"v{ALGORITHM_VERSION}:{result.hexdigest()}"
+
+
 def fingerprint(checkout: Checkout) -> str:
     """Content fingerprint of the checkout's app files (see the module docstring)."""
     root = checkout.path
@@ -228,11 +245,7 @@ def fingerprint(checkout: Checkout) -> str:
     for path in changed:
         if path not in present:
             blobs.pop(path, None)
-    digest = hashlib.sha256()
-    for path in sorted(blobs):
-        if is_app_path(checkout.repo, path):
-            digest.update(f"{path}\0{blobs[path]}\n".encode("utf-8", "surrogateescape"))
-    return f"v{ALGORITHM_VERSION}:{digest.hexdigest()}"
+    return digest(checkout.repo, blobs)
 
 
 def work_in_progress(checkout: Checkout) -> dict:

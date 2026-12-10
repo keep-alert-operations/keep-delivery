@@ -1,9 +1,19 @@
 # Smoke S1-S4 on a throwaway machine: every container, service and browser test of the
-# local stack, started from empty. The repositories are public, so the logs and artifacts
-# are too. The job uses no secrets and can only read.
+# local stack, started from empty. Start it with scripts/smoke_remote.py, which uploads the
+# work to test and brings the report back. The repositories are public, so the logs and
+# artifacts are too. The job uses no secrets and can only read.
 name: Smoke
+run-name: Smoke ${{ inputs.run_id || github.sha }}
 on:
-  push:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The run's UUID, set by scripts/smoke_remote.py
+        required: true
+      commits:
+        description: JSON object with the exact commit of every repository
+        required: true
+  push: # TEMPORARY, until this file is on main and can be dispatched
     branches: [feat/remote-smoke]
 permissions:
   contents: read
@@ -11,57 +21,55 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      ORGANIZATION: https://github.com/keep-alert-operations
     steps:
+      # The workflow's own commit checks the request and publishes the results.
       - uses: actions/checkout@v4
         with:
-          path: keep-delivery
-          fetch-depth: 0
+          path: tools
           persist-credentials: false
-      - name: Check out the other repositories
-        run: |
-          for name in contracts domain migrations api ingestion processor correlation indexer frontend design; do
-            git clone --quiet "$ORGANIZATION/keep-$name.git" "keep-$name"
-            echo "keep-$name $(git -C "keep-$name" rev-parse HEAD)"
-          done
-      # TEMPORARY, remove once keep-domain main has the fix: ldap3 packs the receive timeout
-      # as an integer on Linux, so 2.0 makes every password sign-in fail there.
-      - name: Temporary sign-in fix in this run's copy of keep-domain
-        run: |
-          sed -i 's/^RECEIVE_TIMEOUT = 2\.0$/RECEIVE_TIMEOUT = 2/' keep-domain/src/keep/identity/login.py
-          git -C keep-domain diff --exit-code --stat && exit 1 || true
+      - name: Check out the requested commits
+        id: checkout
+        env:
+          SMOKE_RUN_ID: ${{ inputs.run_id }}
+          SMOKE_COMMITS: ${{ inputs.commits }}
+        run: python3 tools/scripts/ci_stack.py checkout --root .
       - uses: actions/setup-python@v5
+        id: python
         with:
           python-version: "3.13"
       - uses: actions/setup-node@v4
+        id: node
         with:
           node-version: "22.17.1"
           cache: npm
           cache-dependency-path: keep-frontend/package-lock.json
       - name: Install
+        id: install
         working-directory: keep-delivery
         run: |
           python -m pip install --quiet poetry==2.3.1
           python scripts/workspace.py install --editable
       - name: Start the stack from empty
+        id: start
         working-directory: keep-delivery
         run: python scripts/ci_stack.py start
       - name: Run S1-S4
+        id: smoke
         working-directory: keep-delivery
         env:
           KEEP_LOCAL_IDENTITY_PYTHON: ${{ github.workspace }}/keep-delivery/.venv/bin/python
+          KEEP_SMOKE_SCREENSHOTS: "1"
         run: .venv/bin/python scripts/smoke.py run
       - name: Memory and disk
         if: always()
         run: |
           free -m
           df -h /
-          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' || true
       - name: Collect the results without credentials
         if: always()
-        working-directory: keep-delivery
-        run: python scripts/ci_stack.py collect --output "$RUNNER_TEMP/smoke"
+        env:
+          SMOKE_STEPS: ${{ toJSON(steps) }}
+        run: python3 tools/scripts/ci_stack.py collect --root . --output "$RUNNER_TEMP/smoke"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
