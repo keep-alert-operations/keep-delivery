@@ -9,6 +9,7 @@ Every unit runs as ``keep_api`` (``RestrictedDatabase``).
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 import hashlib
 import json
 from pathlib import Path
@@ -741,27 +742,89 @@ def test_prepare_again_uses_current_state(keep):
     assert keep.stored_proposal(proposal["id"])["state"] == "pending"
 
 
-def test_undo_builds_the_inverse_proposal_and_creates_offer_none(keep):
-    """Requirements: REV-79; assistant 7 (A12)."""
+def test_undo_runs_the_inverse_without_approval_and_creates_offer_none(keep):
+    """Requirements: REV-79; assistant 7 (A12).
+
+    Pressing Undo is the approval: the inverse is stored ``approving``, so it can't be
+    cancelled or expire, and the approve call the panel makes at once finishes it.
+    """
     alerts = keep.alerts(2)
     _, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
     assert keep.approve(proposal["id"]).json()["data"]["can_undo"] is True
-    answer = keep.post(f"/proposals/{proposal['id']}/undo")
+    body = {"command_id": str(uuid4())}
+    answer = keep.post(f"/proposals/{proposal['id']}/undo", **body)
     assert answer.status_code == 200, answer.text
     inverse = answer.json()["data"]["proposal"]
-    assert inverse["state"] == "pending" and inverse["icon"] == "undo"
+    assert inverse["state"] == "approving" and inverse["icon"] == "undo"
     assert inverse["undo_of"] == proposal["id"]
     assert {item["kind"] for item in inverse["items"]} == {"alert.unassign"}
-    for alert in alerts:  # still needs approval
-        assert keep.alert(alert)["data"]["assignee_id"] == keep.me
+    assert not {"direct", "planned", "changed_since"} & {*inverse, *inverse["items"][0]}
+    # A retry is the same undo, not a second one.
+    assert keep.post(f"/proposals/{proposal['id']}/undo", **body).json() == answer.json()
+    assert keep.post(f"/proposals/{inverse['id']}/cancel").status_code == 409
     assert keep.approve(inverse["id"]).json()["data"]["state"] == "applied"
     for alert in alerts:
         assert keep.alert(alert)["data"].get("assignee_id") is None
+        assert sum(marked(entry, inverse["id"]) for entry in keep.history(alert)) == 1
 
     _, note = keep.propose("propose_alert_note_add", alert_ids=alerts[:1], text="Seen.")
     assert keep.approve(note["id"]).json()["data"]["can_undo"] is False
     refused = keep.post(f"/proposals/{note['id']}/undo")
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "nothing_to_undo"
+
+
+def test_undo_leaves_an_alert_someone_took_since(keep):
+    """Requirements: REV-79; assistant 6 and 7 (A7, A12).
+
+    Nobody previews an undo, so it never replaces a later change: that alert keeps its
+    new owner and the card says who took it. Prepare again shows the change and asks.
+    """
+    alerts = keep.alerts(2)
+    _, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
+    keep.approve(proposal["id"])
+    with as_other_user(keep) as omer:
+        keep.command(alerts[0], "set_assignee", omer)
+    inverse = keep.post(f"/proposals/{proposal['id']}/undo").json()["data"]["proposal"]
+    result = keep.approve(inverse["id"]).json()["data"]
+    assert result["state"] == "partial"
+    taken, undone = result["items"]
+    assert taken["target"]["id"] == alerts[0] and undone["result"] == {"outcome": "applied"}
+    assert taken["result"]["code"] == "revision_conflict"
+    assert taken["result"]["reason"].startswith("Omer Katz took it ")
+    assert taken["result"]["reason"].endswith(" before you pressed Undo.")
+    assert rows(taken["result"]["now"])["Owner"]["new"]["id"] == omer
+    assert keep.alert(alerts[0])["data"]["assignee_id"] == omer
+    assert keep.alert(alerts[1])["data"].get("assignee_id") is None
+
+    again = keep.post(f"/proposals/{inverse['id']}/prepare-again").json()["data"]["proposal"]
+    assert again["state"] == "pending" and len(again["items"]) == 1
+    assert rows(again["items"][0]["fields"])["Owner"]["old"]["id"] == omer
+    assert keep.approve(again["id"]).json()["data"]["state"] == "applied"
+    assert keep.alert(alerts[0])["data"].get("assignee_id") is None
+
+
+def test_undo_ignores_other_changes_and_ends_only_its_own_dismissal(keep):
+    """Requirements: REV-79; assistant 7 (A12); alert operations 29."""
+    alerts = keep.alerts(2)
+    _, proposal = keep.propose("propose_alert_dismiss", alert_ids=alerts, duration_minutes=60)
+    assert keep.approve(proposal["id"]).json()["data"]["state"] == "applied"
+    # A later change to something else on the alert doesn't stop the undo.
+    keep.command(alerts[0], "set_assignee", keep.me)
+    with as_other_user(keep):
+        until = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        keep.command(alerts[1], "set_dismissal", {"until": until})
+    inverse = keep.post(f"/proposals/{proposal['id']}/undo").json()["data"]["proposal"]
+    result = keep.approve(inverse["id"]).json()["data"]
+    assert [item["result"]["outcome"] for item in result["items"]] == ["applied", "not_applied"]
+    with keep.db.transaction() as conn:
+        ends = {
+            str(row["id"]): row["dismissed_until"]
+            for row in conn.execute(
+                "SELECT id,dismissed_until FROM alerts WHERE id=ANY(%s::uuid[])", (alerts,)
+            ).fetchall()
+        }
+    assert ends[alerts[0]] is None
+    assert ends[alerts[1]].strftime("%Y-%m-%dT%H:%M:%SZ") == until
 
 
 # A16: chats and retention ------------------------------------------------------------

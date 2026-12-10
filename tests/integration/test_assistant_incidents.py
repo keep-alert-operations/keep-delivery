@@ -132,10 +132,11 @@ def approve_and_check(keep, proposal, *incidents, kind=None, **body):
 
 
 def undo(keep, proposal):
+    """Press Undo: the inverse comes back approving and the panel runs it at once."""
     answer = keep.post(f"/proposals/{proposal['id']}/undo")
     assert answer.status_code == 200, answer.text
     inverse = answer.json()["data"]["proposal"]
-    assert inverse["state"] == "pending" and inverse["undo_of"] == proposal["id"]
+    assert inverse["state"] == "approving" and inverse["undo_of"] == proposal["id"]
     return inverse
 
 

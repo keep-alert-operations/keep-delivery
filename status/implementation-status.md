@@ -1,5 +1,39 @@
 # Implementation status
 
+## 2026-12-10 Assistant: Undo needs no approval (REV-79)
+
+The user decided that pressing Undo in the assistant should not ask for approval.
+keep-api stores the inverse proposal already `approving`, and the panel finishes it
+with the approve route at once. An item someone changed since is not replaced and
+says who changed it; Prepare again still previews and asks. Open pull requests:
+design #52 (`05c22c1`), api #36 (`e96ec27`) and frontend #51 (`6a39385`). Delivery's
+pins are unchanged (api `e9d789a`), so the undo integration tests here need the api
+change: run them with the editable workspace until the pins move.
+
+- Executed on 2026-12-10 on the main checkouts with the change:
+  - keep-api fast check (`ruff check src tests`, `pytest tests/unit -m "not
+    integration and not compatibility"`): clean, 475 passed.
+  - `test_assistant_core.py`, `test_assistant_configuration.py` and
+    `test_assistant_incidents.py` on a throwaway PostgreSQL 18: 55 of 56 passed. The
+    maintenance create, edit and undo test hit the 1-second CEL compile limit
+    (1,017 ms) before reaching Undo, and passed on rerun.
+  - Frontend Prettier and typecheck: clean. The three mocked assistant specs passed
+    40 of 40 against the local dev server.
+  - Local stack, API restarted with the change and Claude Haiku 5.5, as
+    `local-editor` in Global: Undo of an alert assignment applied with no approval
+    card; after `local-admin` took the alert, Undo left it ("Local Administrator took
+    it 1 second before you pressed Undo."); Prepare again asked and then applied.
+  - Smoke run dd7e38f4 passed in 131 s: S1 7/7, S2 1/1, S3 1/1 and S4 1/1. Its
+    `stack_includes_change: no` comes from other work in `.wt\` worktrees; the
+    stack's API and UI ran the change.
+  - design `check_docs.py`, delivery `check_context.py` and `verify_documents.py`:
+    passed.
+- Not verified:
+  - Undo of incidents, windows, presets, dashboards and rules on the real stack (the
+    integration tests cover them);
+  - the full browser suite;
+  - pins of the change in delivery.
+
 ## 2026-12-10 Assistant on a real model: an empty last reply keeps the answer (REV-79)
 
 The local stack's assistant was pointed at the Anthropic API with Claude Haiku 5.5
