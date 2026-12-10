@@ -375,8 +375,9 @@ fake model next to the API (58092 is the mock ADAPI):
 
 It speaks both the OpenAI chat-completions API and the Anthropic messages API with
 scripted replies. "Assign 4 firing alerts to me" searches for firing alerts without
-an owner and prepares assigning them to you; "How many alerts are firing?" counts
-them. Messages containing `fake:down` (HTTP 503), `fake:malformed` (a body of the
+an owner and prepares assigning them to you; "Assign them to me" prepares assigning
+the alerts selected in the list, and asks which alerts when none are (REV-80); "How
+many alerts are firing?" counts them. Messages containing `fake:down` (HTTP 503), `fake:malformed` (a body of the
 wrong shape) or `fake:slow` (75 seconds, past the 60-second limit of one model call)
 show the panel's can't-reach-the-model state. Anything else gets a short help answer. With the
 fake stopped, the panel says it can't reach its model.

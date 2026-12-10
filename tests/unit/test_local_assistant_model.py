@@ -1,6 +1,6 @@
 """The local fake model speaks both assistant APIs through Keep's own model clients.
 
-Requirements: REV-79; assistant 4 and 11 (the local endpoint for both providers);
+Requirements: REV-79, REV-80; assistant 4 and 11 (the local endpoint for both providers);
 plan A19 (fixture for the local journey).
 """
 
@@ -19,6 +19,7 @@ sys.path.insert(0, str(SCRIPTS))
 import local_assistant_model  # noqa: E402
 
 assistant = pytest.importorskip("keep.assistant.providers")
+from keep.assistant.selection import NOTHING_SELECTED  # noqa: E402
 from keep.config import AssistantEndpoint  # noqa: E402
 
 ME = str(uuid4())
@@ -101,6 +102,24 @@ def test_assign_flow_searches_then_proposes_the_first_alerts_to_the_user(fake, p
         ("propose_alert_assign", {"alert_ids": [a["id"] for a in alerts[:4]], "assignee_id": ME})
     ]
     assert not done.tool_calls and "approve" in done.text
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_assign_them_uses_the_selection_and_asks_without_one(fake, provider):
+    """Requirements: REV-80; assistant 2 and 4."""
+
+    def run(answer):
+        results = {"propose_alert_assign": lambda args: answer}
+        return asyncio.run(turn(provider, fake, "Assign them to me", results=results))
+
+    propose, done = run(result("propose_alert_assign", {"proposal": "p"}))
+    assert [(c.name, c.arguments) for c in propose.tool_calls] == [
+        ("propose_alert_assign", {"alert_ids": ["selected"], "assignee_id": ME})
+    ]
+    assert not done.tool_calls and "approve" in done.text
+    error = json.dumps({"tool": "propose_alert_assign", "error": NOTHING_SELECTED})
+    _, ask = run(error)
+    assert ask.text == "Which alerts do you mean?"
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
