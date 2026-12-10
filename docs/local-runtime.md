@@ -95,6 +95,46 @@ the Product API, public Ingestion API, UI and workers on Windows. `-Restart` rel
 processes. Stop halts those processes and Compose containers without removing
 their volumes. Nothing is installed as a Windows service.
 
+For UI work alone, `-Profile Ui` starts only what the UI needs and leaves out the
+alert pipeline, which saves memory:
+
+```powershell
+.\scripts\local-runtime.ps1 -Action Start -Profile Ui
+```
+
+The UI profile runs PostgreSQL, Elasticsearch, Redis and OpenLDAP in Compose, and the
+mock ADAPI, Product API, UI and indexer as local processes. Kafka, Kong, Kong's
+database, Grafana, Fluent Bit, Prometheus, the Ingestion API, the source and
+correlation workers and local v2 are stopped, not removed: volumes and data stay. The
+API, the indexer and the one-time directory publication start without
+`KEEP_KAFKA_BOOTSTRAP` and `KEEP_LOG_SHIP_URL`. `.local/identity/app-environment.json`
+keeps both settings, so tools that read it themselves (the S1 spec's directory
+refresh, side-stack recipes) still try Kafka and Fluent Bit and fail softly.
+
+On the UI profile:
+
+- Sending alerts (native v1/v2 or Grafana) does not work: the Ingestion API, Kong and
+  Kafka are stopped.
+- Correlation does not run, so no incident is created or attached automatically.
+- Avoid operator create, rotate and delete. They need Kong, Grafana and Kafka, and
+  leave a failed or pending operation in the local database.
+- Grafana panels, logs in Elasticsearch and metrics are unavailable.
+- Change hints from UI edits are dropped (they are best-effort); the indexer's
+  PostgreSQL reconciliation brings search up to date within seconds.
+- The smoke baseline reports `blocked`, because it checks the Ingestion API; run it on
+  the full profile.
+
+`-Profile` is valid only with `-Action Start`, and `Full` is the default. A Start in
+the profile already running keeps the running processes. A Start in the other profile
+restarts the managed processes, as `-Restart` does, because each was started with its
+profile's environment; switching to `Full` starts every Compose service again, and
+local v2 when it is configured. Status prints `Profile: ui`, `full`, `mixed (full, ui)`
+(after an interrupted switch: Start the profile you want) or `none running`, and each
+process line names its profile. Stop works the same for both profiles. Kafka stays
+stopped while the UI profile runs; a consumer group's committed offsets expire about a
+week after its consumers stop, and the next full Start's workers can then report a
+retention gap (see [Kafka failure and recovery](runbooks/kafka-first.md#failure-and-recovery)).
+
 The single dependency definition is [`deploy/local/compose.yaml`](../deploy/local/compose.yaml).
 It includes PostgreSQL, Elasticsearch, Redis, Kafka, OpenLDAP, Kong, Kong's
 dedicated PostgreSQL database, Grafana, the Fluent Bit log transport (see
