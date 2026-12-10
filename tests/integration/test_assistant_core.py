@@ -327,6 +327,225 @@ def test_one_item_meets_a_conflict_and_the_rest_apply(keep):
     assert keep.alert(alerts[3])["data"]["assignee_id"] == omer
 
 
+# REV-80: the alerts selected in the list ------------------------------------------------
+
+
+def select(keep, alert_ids, text, *script, tenant=None, chat_id=None):
+    """One turn sent with ``alert_ids`` selected: (chat ID, events)."""
+    chat_id = chat_id or keep.chat(tenant)
+    context = {"section": "alerts", "selected_alert_ids": alert_ids}
+    answer, stream = keep.send(chat_id, text, *script, tenant=tenant, context=context)
+    assert answer.status_code == 200, answer.text
+    return chat_id, stream
+
+
+def tool_results(model_call):
+    return [json.loads(m["content"]) for m in model_call["messages"] if m["role"] == "tool"]
+
+
+def revisions(keep, alert_ids):
+    return {alert: keep.alert(alert)["meta"]["revision"] for alert in alert_ids}
+
+
+def bulk(keep, expected, kind, value):
+    items = [{"alert_id": a, "expected_revision": r} for a, r in expected.items()]
+    return keep.client.post(
+        f"/api/tenants/{keep.tenant}/alerts/bulk-commands",
+        json={"command_id": str(uuid4()), "kind": kind, "value": value, "items": items},
+    )
+
+
+def test_selected_alerts_are_assigned_after_approval(keep):
+    """Requirements: REV-80; assistant 2, 4, 5 and 6; verification Keep assistant 19."""
+    *selected, other = keep.alerts(4)
+    before = revisions(keep, selected)
+    _, stream = select(
+        keep,
+        selected,
+        "Assign them to me",
+        call("propose_alert_assign", alert_ids=["selected"], assignee_id=keep.me),
+        say("I prepared assigning the 3 selected alerts."),
+    )
+    assert stream["turn"]["user_message"]["selected_alerts"] == 3
+    # The model hears how many alerts are selected, never which.
+    system = keep.model.calls[0]["system"]
+    assert "The user selected 3 alerts in the list." in system
+    assert not [alert for alert in selected if alert in system]
+    proposal = stream["proposal"]["proposal"]
+    assert proposal["state"] == "pending"
+    assert [item["target"]["id"] for item in proposal["items"]] == selected
+    assert revisions(keep, selected) == before
+    stored = keep.stored_proposal(proposal["id"])
+    assert '"selected"' not in json.dumps(stored, default=str)
+
+    # Prepare again reads the stored IDs, not the selection of that moment.
+    again = keep.post(f"/proposals/{proposal['id']}/prepare-again").json()["data"]["proposal"]
+    assert [item["target"]["id"] for item in again["items"]] == selected
+
+    result = keep.approve(proposal["id"]).json()["data"]
+    assert [item["result"] for item in result["items"]] == [{"outcome": "applied"}] * 3
+    for alert in selected:
+        assert keep.alert(alert)["data"]["assignee_id"] == keep.me
+        assert sum(marked(entry, proposal["id"]) for entry in keep.history(alert)) == 1
+    assert keep.alert(other)["data"].get("assignee_id") is None
+
+
+def test_part_of_the_selection_makes_a_smaller_card(keep):
+    """Requirements: REV-80; assistant 2 and 4; verification Keep assistant 19."""
+    selected = keep.alerts(5)
+    _, stream = select(
+        keep,
+        selected,
+        "Resolve the first and the fourth",
+        call("read_selected_alerts"),
+        call("propose_alert_resolve", alert_ids=[selected[0], selected[3]]),
+        say("Two of the five."),
+    )
+    (read,) = tool_results(keep.model.calls[1])
+    assert [row["id"] for row in read["data"]["alerts"]] == selected
+    items = stream["proposal"]["proposal"]["items"]
+    assert [item["target"]["id"] for item in items] == [selected[0], selected[3]]
+
+
+def test_selected_ids_the_user_cannot_read_are_dropped(keep, tenant):
+    """Requirements: REV-80; assistant 5 and 9; verification Keep assistant 20."""
+    readable, retired = keep.alerts(2)
+    unknown = str(uuid4())
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "UPDATE alert_identities SET retired_at=clock_timestamp() WHERE id=%s", (retired,)
+        )
+    script = (
+        call("read_selected_alerts", activity=True),
+        call("propose_alert_resolve", alert_ids=["selected"]),
+        say("One alert."),
+    )
+    chat_id, stream = select(keep, [retired, unknown, readable, readable], "Resolve them", *script)
+    assert stream["turn"]["user_message"]["selected_alerts"] == 1
+    items = stream["proposal"]["proposal"]["items"]
+    assert [item["target"]["id"] for item in items] == [readable]
+    with keep.db.transaction() as conn:
+        stored = conn.execute(
+            "SELECT * FROM assistant_messages WHERE chat_id=%s", (chat_id,)
+        ).fetchall()
+    proposal = keep.stored_proposal(stream["proposal"]["proposal"]["id"])
+    seen = json.dumps([keep.model.calls, stored, proposal], default=str)
+    assert readable in seen and retired not in seen and unknown not in seen
+
+    # The same alert is another tenant's there: nothing of it is selected or sent.
+    grant(keep, tenant, keep.me, "edit")
+    keep.model.calls.clear()
+    chat_id, stream = select(keep, [readable], "Resolve them", *script, tenant=tenant)
+    assert "selected_alerts" not in stream["turn"]["user_message"]
+    assert "proposal" not in stream
+    assert "No alerts are selected." in keep.model.calls[0]["system"]
+    with keep.db.transaction(tenant) as conn:
+        stored = conn.execute(
+            "SELECT * FROM assistant_messages WHERE chat_id=%s", (chat_id,)
+        ).fetchall()
+    assert stored and readable not in json.dumps([keep.model.calls, stored], default=str)
+
+
+def test_selection_bounds_and_nothing_selected(keep):
+    """Requirements: REV-80; assistant 4 and 5; verification Keep assistant 19 and 20."""
+    keep.alerts(1)
+    chat_id = keep.chat()
+    for refused in ([str(uuid4()) for _ in range(101)], ["not-an-id"], ["selected"]):
+        context = {"section": "alerts", "selected_alert_ids": refused}
+        answer, _ = keep.send(chat_id, "Assign them to me", context=context)
+        assert answer.status_code == 422, answer.text
+    assert keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]["messages"] == []
+    assert keep.model.calls == []
+
+    _, stream = select(
+        keep,
+        [],
+        "Assign them to me",
+        call("propose_alert_assign", alert_ids=["selected"], assignee_id=keep.me),
+        say("Which alerts do you mean?"),
+        chat_id=chat_id,
+    )
+    (result,) = tool_results(keep.model.calls[1])
+    assert "No alerts are selected" in result["error"] and "data" not in result
+    assert "proposal" not in stream and "error" not in stream
+
+
+@pytest.mark.parametrize("change", ["assign", "link", "resolve"])
+def test_approve_returns_the_revisions_the_next_bulk_command_needs(keep, change):
+    """Requirements: REV-80; assistant 5 and 6; verification Keep assistant 23.
+
+    Linking alerts, and an incident that resolves because all its alerts did, also
+    advance alert revisions, so they are read after the whole change ran.
+    """
+    *changed, bystander = keep.alerts(3)
+    incident = keep.client.post(
+        f"/api/tenants/{keep.tenant}/incidents",
+        json={
+            "command_id": str(uuid4()),
+            "title": "Selected alerts " + uuid4().hex[:8],
+            "severity": "high",
+            "alert_ids": changed if change == "resolve" else [],
+        },
+    )
+    assert incident.status_code == 201, incident.text
+    incident_id = incident.json()["data"]["id"]
+    tool, arguments = {
+        "assign": ("propose_alert_assign", {"assignee_id": keep.me}),
+        "link": ("propose_incident_link_alerts", {"incident_id": incident_id}),
+        "resolve": ("propose_alert_resolve", {}),
+    }[change]
+    _, stream = select(
+        keep, changed, "Do it", call(tool, alert_ids=["selected"], **arguments), say("Ready.")
+    )
+    proposal = stream["proposal"]["proposal"]
+    # The list's selection now, which needn't be the message's: one more alert.
+    selected = [*changed, bystander]
+    ticked = revisions(keep, selected)
+    body = {"command_id": str(uuid4()), "selected_alert_ids": [*selected, str(uuid4())]}
+    answer = keep.approve(proposal["id"], **body)
+    assert answer.status_code == 200 and answer.json()["data"]["state"] == "applied", answer.text
+    current = answer.json()["meta"]["alert_revisions"]
+    assert current == revisions(keep, selected)
+    assert all(int(current[alert]) > int(ticked[alert]) for alert in changed)
+    assert current[bystander] == ticked[bystander]
+    if change == "resolve":
+        found = keep.client.get(f"/api/tenants/{keep.tenant}/incidents/{incident_id}")
+        assert found.json()["data"]["status"] == "resolved"
+
+    # With the revisions from before the approval, the whole bulk command is refused.
+    value = ("set_assignee", None) if change == "assign" else ("set_assignee", keep.me)
+    assert bulk(keep, ticked, *value).status_code == 409
+    done = bulk(keep, current, *value)
+    assert done.status_code == 200, done.text
+
+    # A replayed answer holds today's revisions; the receipt and the proposal hold none.
+    replay = keep.approve(proposal["id"], **body)
+    assert replay.json()["data"] == answer.json()["data"]
+    latest = replay.json()["meta"]["alert_revisions"]
+    assert latest == revisions(keep, selected) and latest != current
+    # With nothing selected, the alerts on the card are still answered.
+    plain = keep.approve(proposal["id"], command_id=body["command_id"])
+    on_card = [] if change == "link" else changed
+    assert plain.status_code == 200
+    assert plain.json()["meta"].get("alert_revisions", {}) == revisions(keep, on_card)
+    stored = json.dumps(keep.stored_proposal(proposal["id"]), default=str)
+    assert "alert_revisions" not in stored and "selected_alert_ids" not in stored
+
+
+def test_approve_bounds_the_selection_before_it_changes_anything(keep, tenant):
+    """Requirements: REV-80; assistant 5 and 9; verification Keep assistant 20 and 23."""
+    alerts = keep.alerts(1)
+    _, proposal = keep.propose("propose_alert_resolve", alert_ids=alerts)
+    for refused in ([str(uuid4()) for _ in range(101)], ["not-an-id"]):
+        answer = keep.approve(proposal["id"], selected_alert_ids=refused)
+        assert answer.status_code == 422, answer.text
+    assert keep.alert(alerts[0])["data"]["status"] == "firing"
+    # Another user's approve is refused before any revision is read.
+    with as_other_user(keep):
+        answer = keep.approve(proposal["id"], selected_alert_ids=alerts)
+    assert answer.status_code == 404 and "alert_revisions" not in answer.text
+
+
 # A8: retries -----------------------------------------------------------------------
 
 

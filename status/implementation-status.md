@@ -1,5 +1,50 @@
 # Implementation status
 
+## 2026-12-10 Assistant: the selected alerts (REV-80)
+
+The alerts ticked in the Feed or in a preset's results go with each assistant message,
+so "assign them to me" prepares a change for them. After an approval or an Undo they
+stay selected with their current revisions while they still match the list. Merged as
+design #53, contracts #26, api #38, frontend #52 and delivery #79. Delivery pins the
+heads of those branches, which the merge commits keep.
+
+- Executed on 2026-12-10 in worktrees with the change:
+  - keep-api unit tests: 512 passed and two native-CEL deadline failures, which passed
+    when run alone. After main was merged and the review fix made,
+    `test_assistant_selection.py` and `test_assistant_core.py`: 89 passed.
+  - `test_local_assistant_model.py`, `test_assistant_core.py`,
+    `test_assistant_configuration.py` and `test_assistant_incidents.py` on a throwaway
+    PostgreSQL 18: 72 of 73 passed. Approving a resolve got a 503 when an insert passed
+    the 4-second statement timeout during a checkpoint; it passed on rerun with no lock
+    waits logged. After the review fix, 15 selected `test_assistant_core.py` cases passed.
+  - `check_contracts.py`, `context.py check`, `check_context.py`, `verify_documents.py`
+    and design `check_docs.py`: passed.
+  - Independent review: two low findings, both confirmed and fixed (approve also answers
+    the revisions of the card's own alerts; two browser tests now hold a final answer).
+  - Mocked browser tests: the new `assistant-selection.spec.ts` (19 tests), the three
+    existing assistant specs and `alert-drag-select.spec.ts` passed 61 of 61. Typecheck
+    and Prettier: clean.
+  - Running app, API and UI from the worktrees beside the local stack, Claude Haiku 5.5,
+    as `local-editor` in Local Demo. Five prompts, three runs each: 15 of 15 as expected
+    (assign the 3 selected; only the critical ones of 5; nothing selected asks; a
+    described search ignores the selection; notes and history of the selected).
+  - Same setup: a bulk action right after the approval answered 200 after an assignment,
+    after linking to a new incident, after resolving every alert of that incident, and
+    after Undo.
+  - Same setup: resolved alerts leaving a firing-only list depend on how far search is
+    behind. Once search needed 30.0 s, which passed the panel's 30 s limit, and the two
+    alerts were still selected after 40 s. Once it needed 18.9 s and they left after
+    23.7 s. The machine had 2 to 3 GB of memory free.
+  - Independent verification on the same code: the 89 keep-api tests and all 32
+    `test_assistant_core.py` cases passed. It found one minor bug, now fixed: with a
+    filter that ends in a `//` comment, alerts that left the list stayed selected. The
+    real CEL compiler refuses the old search text and accepts the new one, and a test
+    without a browser covers it.
+  - CI on the pinned heads: keep-api 516 passed; keep-frontend type check and production
+    build passed; this repository 487 passed, 62 skipped.
+- Not run: the browser tests after that fix, because less than 3 GB of memory was free,
+  and the smoke baseline, skipped at the user's request.
+
 ## 2026-12-10 Assistant: Undo needs no approval (REV-79)
 
 The user decided that pressing Undo in the assistant should not ask for approval.

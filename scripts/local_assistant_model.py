@@ -19,6 +19,9 @@ that followed it in the same request, like a real model would see them.
   Feed's Firing), then proposes
   assigning the first N alerts found to the signed-in user (their person ID is read
   from the system prompt), then says the change waits for approval.
+- "assign them to me" (also "it", "these" or "the selected alerts", REV-80): proposes
+  assigning the alerts selected in the list with ``alert_ids: ["selected"]``; without a
+  selection it asks which alerts.
 - "how many ... firing": counts firing alerts and answers with the number.
 - A message containing ``fake:down`` answers HTTP 503, ``fake:slow`` waits 75 seconds
   first (longer than one model call may take), and ``fake:malformed`` answers 200 with
@@ -54,6 +57,9 @@ FIRING = 'status == "firing"'
 PERSON = re.compile(r"person ID ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 ASSIGN = re.compile(
     r"\bassign\b(?:\s+(?:the\s+)?(\d+))?.*\bfiring\b.*\bme\b", re.IGNORECASE | re.DOTALL
+)
+ASSIGN_SELECTED = re.compile(
+    r"\bassign\s+(?:it|them|these|the\s+selected\s+alerts?)\s+to\s+me\b", re.IGNORECASE
 )
 HELP = (
     "This is Keep's local fake model, so it understands only a few requests. Try "
@@ -146,6 +152,8 @@ def decide(system, events, offered):
     if "fake:slow" in lowered:
         return {"delay": SLOW_SECONDS, **text("That took a while.", "slow")}
 
+    if ASSIGN_SELECTED.search(latest):
+        return assign(system, results, offered, selected=True)
     match = ASSIGN.search(latest)
     if match:
         count = min(MAX_COUNT, max(1, int(match.group(1) or DEFAULT_COUNT)))
@@ -155,7 +163,7 @@ def decide(system, events, offered):
     return text(HELP, "help")
 
 
-def assign(system, results, offered, count):
+def assign(system, results, offered, count=0, selected=False):
     if "propose_alert_assign" not in offered:
         return text(
             "Assigning alerts needs edit access in this tenant. A tenant admin can grant it.",
@@ -164,11 +172,22 @@ def assign(system, results, offered, count):
     proposed = results.get("propose_alert_assign")
     if proposed is not None:
         if proposed.get("error"):
+            if selected and "No alerts are selected" in str(proposed["error"]):
+                return text("Which alerts do you mean?", "assign-ask")
             return text(
                 "I couldn't prepare that change: " + str(proposed["error"]), "assign-failed"
             )
         return text(
             "I prepared the change below. Nothing changes until you approve it.", "assign-done"
+        )
+    me = PERSON.search(system)
+    if me is None:
+        return text("I couldn't tell who you are, so I prepared nothing.", "assign-no-user")
+    if selected:
+        return call(
+            "propose_alert_assign",
+            {"alert_ids": ["selected"], "assignee_id": me.group(1)},
+            "assign-selected",
         )
     found = results.get("search_alerts")
     if found is None:
@@ -176,11 +195,8 @@ def assign(system, results, offered, count):
             return text(HELP, "help")
         return call("search_alerts", {"cel": UNASSIGNED_FIRING, "limit": count}, "assign-search")
     alerts = ((found.get("data") or {}).get("alerts") or [])[:count]
-    me = PERSON.search(system)
     if not alerts:
         return text("I found no firing alerts without an owner.", "assign-none")
-    if me is None:
-        return text("I couldn't tell who you are, so I prepared nothing.", "assign-no-user")
     return call(
         "propose_alert_assign",
         {"alert_ids": [alert["id"] for alert in alerts], "assignee_id": me.group(1)},
