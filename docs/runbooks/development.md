@@ -298,16 +298,24 @@ In a Claude Code session opened at the workspace root (not inside one repository
   `.wt/<task>/<repo>`). Any content change counts as an app change except
   `*.md`, `docs/`, `.github/` and `.claude/`, and in delivery `workspace/`,
   `status/` and `qualification/`. `keep-design` is never an app repository.
-- After an app change, finishing is blocked until a report covers the current
-  content and its `run_id` appears in a finished `smoke-runner` subagent of the
-  session that ran on Haiku. The block message names the subagent and the command.
+- After an app change in a stack checkout (a main repository, which the local
+  stack runs from), finishing is blocked until a report covers the current content
+  of the changed stack checkouts and its `run_id` appears in a finished
+  `smoke-runner` subagent of the session that ran on Haiku. The block message names
+  the subagent and the command.
+- A change only in worktrees never blocks: the running stack doesn't load it, so
+  no smoke run can test it. The session gets one notice, and the gate asks for a
+  run once the change reaches a stack checkout during a session (main checkouts
+  are fingerprinted when it starts). When both changed, only the stack checkouts
+  need a covering report.
 - While the subagent runs, a stop is allowed. A passed report allows finishing; a
   failed, partial or blocked one sends the agent back once to handle it.
 - A missing run blocks every stop, except once per code state when the agent is
   waiting for the user's answer: its last message says so, or the app's wrap_up is
   blocked on the user. A follow-up question at the end of a finished report doesn't
-  count. After five blocks in one code state the gate lets
-  the stop through with a message, so a broken stack can't trap a session.
+  count. After five blocks in the session, across code states, the gate lets that
+  stop and every later one through, with one message, so a broken stack can't
+  trap a session.
 - Committing tested content keeps it covered. A change to the fingerprint
   algorithm (`ALGORITHM_VERSION` in `scripts/smoke_state.py`) invalidates older
   reports. A missing gate script never blocks.

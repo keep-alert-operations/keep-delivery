@@ -7,15 +7,20 @@ Claude Code runs this from the workspace's ``.claude/settings.json`` hooks:
 * ``session-start`` records a content fingerprint of the workspace's app checkouts.
 * ``pre-tool-use`` records one for any other app checkout (such as a ``.wt/<task>/<repo>``
   worktree) the first time a tool call names it, before the call runs.
-* ``stop`` compares every recorded checkout with its baseline. When app content
-  changed, the session may finish only after a smoke run that covers the current
-  content, made in this session by the ``smoke-runner`` subagent on Haiku:
+* ``stop`` compares every recorded checkout with its baseline. Only changes in
+  *stack checkouts* count: the main repositories the local stack runs from. A
+  change only in worktrees (such as ``.wt/<task>/<repo>``) can't be in the running
+  stack, so it never blocks; the session gets one notice, and the gate asks once the
+  change reaches a stack checkout. When stack content changed, the session may
+  finish only after a smoke run that covers the current stack content, made in this
+  session by the ``smoke-runner`` subagent on Haiku:
 
   - no covering run: block, naming the subagent and the exact command. The only
     exception is a stop that waits for the user's answer (its last message says
     so, or the app's wrap_up is blocked on the user), allowed once per code state.
-    After five blocks on one state the gate gives up and lets the stop through
-    with a notice, so a broken setup can't loop forever;
+    After five such blocks in the session, across code states, the gate gives up:
+    it lets that stop and every later one through, with one notice, so a broken
+    setup can't loop forever;
   - a covering run that failed, was partial or was blocked: block once with its
     results, then allow;
   - a covering run that passed: allow;
@@ -450,6 +455,17 @@ def smoke_command(workspace: Path) -> str:
     return smoke_state.smoke_command(workspace, stack_delivery(workspace))
 
 
+def in_stack(path: Path) -> bool:
+    """False only for a git worktree, whose ``.git`` is a file; the stack runs from main checkouts.
+
+    A main checkout's ``.git`` is a directory, the rule ``smoke_state.main_checkouts``
+    and ``smoke.py`` use. It holds however the workspace path is spelled (a junction,
+    a short name), unlike comparing with the real path git reports. Anything else
+    counts as in the stack, so the gate keeps asking for a smoke run.
+    """
+    return not (path / ".git").is_file()
+
+
 def load_report(workspace: Path, run_id: str) -> dict | None:
     report = smoke_state.read_object(
         workspace / "keep-delivery/.local/smoke/reports" / f"{run_id}.json"
@@ -494,6 +510,16 @@ def missing_message(workspace: Path, changed_paths: list[str], note: str) -> str
     return "\n".join(lines)
 
 
+def outside_message(paths: list[str]) -> str:
+    return (
+        "Smoke gate: app code changed only outside the stack checkouts ("
+        + ", ".join(paths)
+        + "). The local stack runs from the main keep-* repositories, so no smoke run can "
+        "test this change yet; the gate asks for one once it reaches them. "
+        "This notice is shown once per session."
+    )
+
+
 def on_stop(payload: dict, workspace: Path) -> dict | None:
     session = payload.get("session_id")
     if not session:
@@ -507,6 +533,7 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
             }
     changed: dict[str, str] = {}
     paths: list[str] = []
+    outside: list[str] = []
     for key, base in state["baselines"].items():
         checkout = smoke_state.Checkout(Path(base["path"]), base["repo"], False)
         if not checkout.path.is_dir():
@@ -515,10 +542,16 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
             current = smoke_state.fingerprint(checkout)
         except Exception:  # noqa: BLE001
             continue
-        if current != base["fingerprint"]:
+        if current == base["fingerprint"]:
+            continue
+        if in_stack(checkout.path):
             changed[key] = current
             paths.append(base["path"])
+        else:
+            outside.append(base["path"])
     if not changed:
+        if outside and update(workspace, session, add_once("notified", "outside-stack")):
+            return {"systemMessage": outside_message(outside)}
         return None
     digest = hashlib.sha256(json.dumps(sorted(changed.items())).encode()).hexdigest()[:16]
 
@@ -575,15 +608,19 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
         return None
 
     def count_block(current: dict) -> int:
+        """Counts this block; returns the session's total across all code states."""
         current["missing_blocks"][digest] = current["missing_blocks"].get(digest, 0) + 1
-        return current["missing_blocks"][digest]
+        return sum(current["missing_blocks"].values())
 
     count = update(workspace, session, count_block)
     if count > MAX_MISSING_BLOCKS:
-        return {
-            "systemMessage": f"Smoke gate: no smoke run after {MAX_MISSING_BLOCKS} reminders; "
-            "this stop was let through. Ask the agent for the smoke results."
-        }
+        if update(workspace, session, add_once("notified", "reminder-limit")):
+            return {
+                "systemMessage": f"Smoke gate: no smoke run after {MAX_MISSING_BLOCKS} reminders "
+                "in this session; this stop and later ones are let through. Ask the agent for "
+                "the smoke results."
+            }
+        return None
     note = ""
     if any(r["finished"] and not r.get("haiku") for r in runners):
         note = "A smoke-runner ran on a model other than Haiku; its run doesn't count."
