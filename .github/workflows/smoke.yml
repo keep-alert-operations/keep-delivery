@@ -1,0 +1,64 @@
+# Smoke S1-S4 on a throwaway machine: every container, service and browser test of the
+# local stack, started from empty. The repositories are public, so the logs and artifacts
+# are too. The job uses no secrets and can only read.
+name: Smoke
+on:
+  push:
+    branches: [feat/remote-smoke]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ORGANIZATION: https://github.com/keep-alert-operations
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: keep-delivery
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the other repositories
+        run: |
+          for name in contracts domain migrations api ingestion processor correlation indexer frontend design; do
+            git clone --quiet "$ORGANIZATION/keep-$name.git" "keep-$name"
+            echo "keep-$name $(git -C "keep-$name" rev-parse HEAD)"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.17.1"
+          cache: npm
+          cache-dependency-path: keep-frontend/package-lock.json
+      - name: Install
+        working-directory: keep-delivery
+        run: |
+          python -m pip install --quiet poetry==2.3.1
+          python scripts/workspace.py install --editable
+      - name: Start the stack from empty
+        working-directory: keep-delivery
+        run: python scripts/ci_stack.py start
+      - name: Run S1-S4
+        working-directory: keep-delivery
+        env:
+          KEEP_LOCAL_IDENTITY_PYTHON: ${{ github.workspace }}/keep-delivery/.venv/bin/python
+        run: .venv/bin/python scripts/smoke.py run
+      - name: Memory and disk
+        if: always()
+        run: |
+          free -m
+          df -h /
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' || true
+      - name: Collect the results without credentials
+        if: always()
+        working-directory: keep-delivery
+        run: python scripts/ci_stack.py collect --output "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: ${{ runner.temp }}/smoke
+          retention-days: 7

@@ -590,7 +590,7 @@ def serve(role):
                 "KEEP_GATEWAY_PEER_SHA256": hashlib.sha256(
                     cert.public_bytes(serialization.Encoding.DER)
                 ).hexdigest(),
-                "KEEP_BIND_HOST": "127.0.0.1",
+                "KEEP_BIND_HOST": os.environ.get("KEEP_LOCAL_PRIVATE_BIND_HOST", "127.0.0.1"),
                 "KEEP_BIND_PORT": "58444",
             }
         )
