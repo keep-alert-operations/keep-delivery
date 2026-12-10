@@ -246,8 +246,62 @@ product decisions. Procedures and automated coverage below were inspected in
 source; their presence is not an executed pass. The setup task ran only the
 checks listed in its [validation report](../../qualification/agent-verification-setup-2026-10-12.md).
 
+### Run smoke on GitHub (the default)
+
+**User decision, 2026-12-10:** smoke runs on GitHub Actions, not on the developer's
+computer, where the full stack takes half the memory. `scripts/smoke_remote.py`
+uploads the work to test, starts the whole stack from empty on a throwaway Linux
+machine, runs S1–S4 there with a real Chrome, and brings the report back. Sessions
+don't wait for each other. The job took about four minutes on 2026-12-10.
+
+Name every changed checkout of the task. Uncommitted edits are included, so no commit
+or pushed branch is needed:
+
+```powershell
+& "<workspace>\keep-delivery\.venv\Scripts\python.exe" "<workspace>\keep-delivery\scripts\smoke_remote.py" run --workspace "<workspace>" --checkout "<workspace>\.wt\<task>\keep-api" --checkout "<workspace>\.wt\<task>\keep-domain"
+```
+
+It needs Git and a signed-in `gh` with write access to the repositories. Run it in the
+background and go on; it ends with a results table.
+
+- **What is tested.** The named checkouts as they are on disk, with GitHub `main` for
+  every other repository. `stack_includes_change: yes` means the runner proved it ran
+  exactly that content: the same commits and fingerprints, every Python package
+  installed from its checkout, and the migrations applied. `--main` instead of
+  `--checkout` tests GitHub `main` as it is.
+- **What becomes public.** The repositories are public. The command uploads one commit
+  with the checkout's tracked files to the hidden ref `refs/smoke/<run_id>` and deletes
+  the ref afterwards; GitHub can still serve the commit to someone who has its ID.
+  Local commit history, ignored files and author names are not uploaded. It refuses
+  untracked app files: `git add` the ones that belong to the change. Never put a secret
+  in a tracked file. Job logs and artifacts are public too; the runner publishes a
+  fixed list of files and replaces its generated credentials with `[redacted]`.
+- **One task folder per run.** Related changes are tested together, so the command
+  stops when another checkout in the same `.wt/<task>/` folder has unmerged work that
+  `--checkout` doesn't name. Use `--without <path>` to leave one out on purpose.
+- **Results.** Exit 0 means passed, 1 failed or partial, 2 blocked or refused. The
+  report is `<workspace>/keep-delivery/.local/smoke/reports/<run_id>.json`
+  (`source: github`). Service logs, Playwright results and failure screenshots are in
+  `.local/smoke/remote/<run_id>/`; the table links the GitHub job, whose files GitHub
+  keeps for seven days.
+- **A failure.** `failed stage` names the part of the startup that broke, with its log.
+  Stages from the container start on count as `failed`, because the change can break
+  them. Read that log and the service's `*.err.log` first. `blocked` means GitHub, a
+  download or the network: run the command again later. Don't start the local stack
+  instead.
+- **An interrupted command.** `smoke_remote.py wait --workspace "<workspace>" --run-id
+  <run_id>` picks the run up again.
+- **How it works.** `.github/workflows/smoke.yml` runs `scripts/ci_stack.py`, the Linux
+  counterpart of the Windows launchers. When a launcher gains or changes a service,
+  port or setup step, change `ci_stack.py` with it; `tests/unit/test_ci_stack.py`
+  compares the two. The workflow checks requests and publishes results with the code on
+  `main`, and starts the stack with the keep-delivery under test.
+
 ### One command and the finish gate
 
+Use the local run for a manual check on a stack that already runs, when the user asks
+for it, or when the finish gate below names it: the gate doesn't read reports from
+GitHub yet.
 `scripts/smoke.py` runs S1–S4 below against the running local stack, in order, and
 writes a report. Run it from the stack's own `keep-delivery`, the checkout whose
 `.local/` and dev server form the running stack:
@@ -289,7 +343,7 @@ at the workspace root from `workspace/.claude/`:
 - the `smoke-runner` subagent (`.claude/agents/smoke-runner.md`: Haiku, PowerShell
   and Read only, runs the command above once and returns its table);
 - the `scripts/smoke_gate.py` hooks in `.claude/settings.json`;
-- an allow rule for the exact command above in `.claude/settings.local.json`.
+- an allow rule for the exact local command in `.claude/settings.local.json`.
 
 In a Claude Code session opened at the workspace root (not inside one repository):
 
@@ -423,7 +477,7 @@ retention cases in the [verification plan](../../../keep-design/verification/ver
 For affected layouts, repeat the relevant journey at a narrow viewport and with
 keyboard interaction, using the existing UI acceptance requirements.
 
-Use [the one command](#one-command-and-the-finish-gate) for the baseline. To
+Use [a GitHub run](#run-smoke-on-github-the-default) for the baseline. To
 diagnose one scenario, run its parts by hand, serially: S1, S2, the S3 browser
 spec and S4 from the stack's `keep-frontend`, and the S3 helper from its
 `keep-delivery` after the v2 setup prerequisites. Restore prior opt-in variable
@@ -460,7 +514,7 @@ the database.
 | Python repositories | Owned CI runs Poetry lock/install, Ruff, unit tests and wheel build; migrations CI additionally provisions PostgreSQL and runs its tests. | Run changed repository checks and affected shared-package consumers; service CI is not system E2E. |
 | Delivery | CI bootstraps pinned siblings and runs contract, boundary and document checks; `verify.ps1` provides Unit/Build/Browser/Database/BrowserReal. | Use affected PG/Kafka/search integration cases, explicit isolated bindings and real entry points. `All` can skip Database/BrowserReal and does not establish S1–S4. |
 | Frontend | CI runs generation/drift, format, typecheck and build; `npm test` has controlled-route browser scenarios for alerts, incidents, navigation, dashboards/presets and access loss. | CI currently does not run Playwright. Run affected browser files locally plus S1–S4; mocked routes cannot establish persistence or real authentication. Keep local opt-ins unset for the controlled suite. |
-| Real local stack | `scripts/smoke.py` runs the opt-in S1–S4 suites and the S3 helper in order; the finish gate requires it after app changes. | Outside default CI. It tests the running stack as is, and the report says whether that includes the change. BrowserReal seeds through the source step without a broker or real sign-in. |
+| Full stack | `scripts/smoke_remote.py` runs S1–S4 on a GitHub runner for unmerged work; `scripts/smoke.py` runs the same suites on a running local stack. | Started on demand, not by pushes or pull requests. The report says whether the stack included the change. BrowserReal seeds through the source step without a broker or real sign-in. |
 | Release qualification | Existing capability, replay, recovery, capacity and private-integration cases in design/delivery. | Smoke is not release qualification; preserve all existing gates, deferred-worker corrections and stronger regression requirements. |
 
 When shared commands/domain/auth/contracts change, broaden to affected producers,
@@ -471,10 +525,7 @@ browser journey. Dashboards/presets add save/reload, count correctness, draft/co
 and relevant responsive checks when affected. Serialize heavy CEL, builds and
 browser suites. Documentation-only work uses document/context/import checks.
 
-Smallest follow-up: add a reviewed CI/browser environment with isolated data if
-CI smoke is requested.
-This setup does not install a framework, provision CI services or claim those gaps
-are fixed. See [engineering policies](../agent-workflows.md#documentation-and-verification)
+See [engineering policies](../agent-workflows.md#documentation-and-verification)
 for the binding selection and repair rules.
 
 ### Pipeline load comparison (before/after)
