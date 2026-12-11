@@ -579,7 +579,7 @@ def test_an_edit_of_an_ignored_file_does_not_mark_the_checkout(session):
     result = session.stop()
     assert not is_block(result)
     saved = json.loads(gate.state_path(session.ws, session.id).read_text())
-    assert saved["edited"] == []
+    assert saved["edited"] == [] and saved["edit_files"] == {}
 
 
 def test_a_main_checkout_reached_through_a_link_still_blocks(session, tmp_path):
@@ -645,6 +645,62 @@ def test_main_checkouts_pulled_after_the_session_started_allow(session, docs_edi
     assert "smoke_remote" not in json.dumps(result)
 
 
+def pull_other_work(session) -> None:
+    """Another session commits ``src/other.py`` elsewhere and keep-api pulls it."""
+    upstream = session.ws.parent / "upstream"
+    git(session.ws, "clone", "-q", str(session.api), str(upstream))
+    git(upstream, "config", "user.email", "smoke@example.invalid")
+    git(upstream, "config", "user.name", "Smoke test")
+    (upstream / "src/other.py").write_text("other = 1\n", encoding="utf-8")
+    git(upstream, "add", "src/other.py")
+    git(upstream, "commit", "-q", "-m", "merged elsewhere")
+    git(session.api, "pull", "-q", "--ff-only", str(upstream), "main")  # not this session
+
+
+@pytest.mark.parametrize(("tool", "file"), [("Edit", "src/app.py"), ("Write", "src/new.py")])
+def test_an_edit_tool_call_that_wrote_nothing_does_not_mark_the_checkout(session, tool, file):
+    """A8: a failed or denied edit (``old_string`` not found, permission refused) is no edit.
+
+    Its PreToolUse hook runs, but the file stays as it was, so a later pull of other
+    work into that checkout must not ask this session for a smoke run. Verifier repro
+    of 2026-12-11. Requirements: remote smoke plan A8.
+    """
+    target = session.api / file
+    pre = session.payload(tool_name=tool, tool_input={"file_path": str(target)})
+    assert gate.on_pre_tool_use(pre, session.ws) is None  # the tool then writes nothing
+    pull_other_work(session)
+    result = session.stop()
+    assert not is_block(result)
+    assert "smoke_remote" not in json.dumps(result)
+    assert str(session.api) in result["systemMessage"]  # the user's one notice
+
+
+def test_an_edit_reverted_to_its_earlier_content_does_not_mark_the_checkout(session):
+    """A8: an edit undone by a later edit leaves no change of this session behind.
+
+    Verifier repro of 2026-12-11: the stop was allowed, but a pull of other work into
+    the checkout afterwards made it block. Requirements: remote smoke plan A8.
+    """
+    session.edit()
+    session.edit("value = 1\n")  # back to the content before the first edit
+    assert session.stop() is None
+    pull_other_work(session)
+    result = session.stop()
+    assert not is_block(result)
+    assert "smoke_remote" not in json.dumps(result)
+
+
+def test_a_file_created_by_the_edit_tools_marks_the_checkout(session):
+    """A7: a Write of a new app file is a change; only an unchanged file is no edit.
+
+    Requirements: remote smoke plan A7 and A8.
+    """
+    session.edit("created = 1\n", path=session.api / "src/new.py", tool="Write")
+    pull_other_work(session)
+    result = session.stop()
+    assert is_block(result) and remote_line(session, session.api) in result["reason"]
+
+
 def test_the_notice_about_unmarked_changes_is_shown_once(session):
     session.edit(tool=None)
     first = session.stop()
@@ -657,21 +713,37 @@ def test_a_state_file_from_the_older_gate_counts_from_the_next_edit(session):
     """A7: a session file without edit marks raises nothing; the next edit is marked."""
     path = gate.state_path(session.ws, session.id)
     saved = json.loads(path.read_text(encoding="utf-8"))
-    del saved["edited"]
+    del saved["edited"], saved["edit_files"]
     path.write_text(json.dumps(saved), encoding="utf-8")
     session.edit(tool=None)  # before the new gate: not counted
     assert not is_block(session.stop())
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["edited"] == []
+    assert saved["edited"] == [] and saved["edit_files"] == {}
     session.edit("value = 3\n")
     assert is_block(session.stop())
+
+
+def test_checkout_marks_from_the_gate_before_file_records_still_count(session):
+    """A7: a session that edited before the gate update is still asked for its run.
+
+    That gate marked the checkout (``edited``) and recorded no files.
+    Requirements: remote smoke plan A7.
+    """
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["edited"] = [state.path_key(session.api)]
+    del saved["edit_files"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    session.edit(tool=None)  # the edit that older gate marked
+    result = session.stop()
+    assert is_block(result) and remote_line(session, session.api) in result["reason"]
 
 
 def test_the_hooks_read_an_older_state_file_through_main(session, monkeypatch, capsys):
     """A7: the entry point never fails on an older state file, from start to stop."""
     path = gate.state_path(session.ws, session.id)
     saved = json.loads(path.read_text(encoding="utf-8"))
-    del saved["edited"]
+    del saved["edited"], saved["edit_files"]
     path.write_text(json.dumps(saved), encoding="utf-8")
     edit = session.payload(
         tool_name="Edit", tool_input={"file_path": str(session.api / "src/app.py")}

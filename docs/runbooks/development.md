@@ -375,7 +375,11 @@ In a Claude Code session opened at the workspace root (not inside one repository
   when the session starts (main checkouts) or when a tool call first names it
   (worktrees such as `.wt/<task>/<repo>`). It counts only checkouts this session
   changed with its Edit, Write, MultiEdit or NotebookEdit tools, in a file git doesn't
-  ignore. Any content change counts as an app change except `*.md`, `docs/`,
+  ignore: before the first such call on a file the gate records the file's content
+  (or that it doesn't exist), and at the stop a checkout counts only when one of
+  those files differs from it. So a call that failed or was denied, and an edit
+  undone later, count nothing; an unreadable file or a removed checkout counts as
+  changed. Any content change counts as an app change except `*.md`, `docs/`,
   `.github/` and `.claude/`, and in delivery `workspace/`, `status/` and
   `qualification/`. `keep-design` is never an app repository.
 - **What doesn't.** Content changed by a pull, by another session, or only through
@@ -413,7 +417,8 @@ In a Claude Code session opened at the workspace root (not inside one repository
 - Committing tested content keeps it covered. A change to the fingerprint
   algorithm (`ALGORITHM_VERSION` in `scripts/smoke_state.py`) invalidates older
   reports. A missing gate script never blocks, and a session file from an older gate
-  counts nothing until the session's next edit.
+  counts nothing until the session's next edit; checkouts the previous gate marked
+  as edited (before it recorded files) still count.
 
 ### Environment, startup and readiness
 

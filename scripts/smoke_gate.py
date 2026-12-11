@@ -8,10 +8,14 @@ Claude Code runs this from the workspace's ``.claude/settings.json`` hooks:
 * ``pre-tool-use`` records one for any other app checkout (such as a ``.wt/<task>/<repo>``
   worktree) the first time a tool call names it, before the call runs. When the call is
   an Edit, Write, MultiEdit or NotebookEdit of an app file (``smoke_state.is_app_path``
-  and not ignored by git), it also marks that checkout as *edited by this session*.
-* ``stop`` compares every marked checkout with its baseline. Only those count: content
-  changed by a pull, by another session or only by shell commands never blocks, and the
-  user gets one notice per session about it. Changed checkouts are grouped by *task
+  and not ignored by git), it also records that file's content (or absence) before the
+  first such call.
+* ``stop`` counts a checkout as *edited by this session* when one of those files now
+  differs from its recorded content, or the checkout is gone; a call that failed or was
+  denied, and an edit later undone, leave no mark. It compares every marked checkout
+  with its baseline. Only those count: content changed by a pull, by another session or
+  only by shell commands never blocks, and the user gets one notice per session about
+  it. Changed checkouts are grouped by *task
   folder* (``.wt/<task>/`` or the workspace root), and each group needs a smoke run that
   covers its current content:
 
@@ -35,8 +39,9 @@ The fingerprint is ``smoke_state.fingerprint``, the same one the smoke reports r
 a commit of tested content stays covered. Session state lives in
 ``<workspace>/keep-delivery/.local/smoke/sessions/<session id>.json``; hooks of parallel
 subagents change it under a lock file beside it. A state file written before edit marks
-existed counts nothing until the session's next edit. The gate never fails a hook: on any
-internal error it lets the call through.
+existed counts nothing until the session's next edit; checkout marks an older gate wrote
+(``edited``) still count. The gate never fails a hook: on any internal error it lets the
+call through.
 
 Standard library only.
 """
@@ -85,8 +90,10 @@ FIELDS = {
     "missing_blocks": dict,
     "waiting_allowed": list,
     "notified": list,
-    "edited": list,
+    "edited": list,  # checkout marks of the gate before ``edit_files``; read, never written
+    "edit_files": dict,  # checkout key -> {file key: content digest before the first edit}
 }
+UNREADABLE = "unreadable"
 REPORT_SCAN_LIMIT = 300
 RUNBOOK = "keep-delivery/docs/runbooks/development.md"
 
@@ -298,6 +305,41 @@ def app_edit(root: Path, repo: str, path: Path) -> bool:
     return ignored.returncode != 0
 
 
+def content(path: Path) -> str | None:
+    """A digest of the file's bytes; None when there is no file."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        return UNREADABLE
+
+
+def differs(file: str, before: str | None) -> bool:
+    now = content(Path(file))
+    return UNREADABLE in (before, now) or before != now
+
+
+def edited_checkouts(state: dict) -> set[str]:
+    """Checkouts this session's edit tools changed (remote smoke plan A8).
+
+    A checkout counts when a file the tools were called on differs from its content
+    before the first such call. A call that failed or was denied, or an edit undone
+    later, leaves the file as it was. A file that can't be read, and a checkout that
+    no longer exists, count as changed: the gate can't tell.
+    """
+    marked = set(state["edited"])
+    for key, files in state["edit_files"].items():
+        base = state["baselines"].get(key)
+        if base is None or not isinstance(files, dict):
+            continue
+        if not Path(base["path"]).is_dir() or any(
+            differs(file, before) for file, before in files.items()
+        ):
+            marked.add(key)
+    return marked
+
+
 def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
     session = payload.get("session_id")
     if not session:
@@ -310,7 +352,8 @@ def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
     known = load(workspace, session)
     # Fingerprint new checkouts outside the lock (git can take seconds), then merge.
     found: dict[str, tuple[smoke_state.Checkout | None, str | None]] = {}
-    marks: set[str] = set()
+    # checkout key -> {file key: content before this call}, for files not recorded yet
+    files: dict[str, dict[str, str | None]] = {}
     for path in candidates:
         root = smoke_state.checkout_root(path)
         if root is None or not smoke_state.inside(root, workspace):
@@ -319,18 +362,20 @@ def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
         if key not in found and (known is None or key not in known["roots"]):
             checkout = smoke_state.describe(root)
             found[key] = (checkout, measure(checkout))
-        # Every edit sets the mark, also in a checkout recorded earlier (plan step 10).
-        if smoke_state.path_key(path) not in edits or key in marks:
+        # Every edited file is recorded, also in a checkout recorded earlier (plan step 10);
+        # the stop compares it with this content (plan A8).
+        file = smoke_state.path_key(path)
+        if file not in edits or file in files.get(key, {}):
             continue
-        if known is not None and key in known["edited"]:
+        if known is not None and file in (known["edit_files"].get(key) or {}):
             continue
         if key in found:
             repo = found[key][0].repo if found[key][0] is not None else None
         else:
             repo = (known["baselines"].get(key) or {}).get("repo") if known else None
         if repo and app_edit(root, repo, path):
-            marks.add(key)
-    if known is not None and not found and not marks:
+            files.setdefault(key, {})[file] = content(path)
+    if known is not None and not found and not files:
         return None
 
     def merge(state: dict) -> None:
@@ -340,10 +385,13 @@ def on_pre_tool_use(payload: dict, workspace: Path) -> dict | None:
             state["roots"][key] = checkout is not None
             if checkout is not None:
                 record(state, checkout, fingerprint)
-        for key in sorted(marks):
+        for key, recorded in sorted(files.items()):
             # Only a checkout with a baseline from before this edit can be compared.
-            if key in state["baselines"] and key not in state["edited"]:
-                state["edited"].append(key)
+            if key not in state["baselines"]:
+                continue
+            earlier = state["edit_files"].setdefault(key, {})
+            for file, before in recorded.items():
+                earlier.setdefault(file, before)  # the first call's content stays
 
     # A missing state (the session began before the hooks) gets its baseline now,
     # before this tool call changes anything.
@@ -750,7 +798,7 @@ def on_stop(payload: dict, workspace: Path) -> dict | None:
             return {
                 "systemMessage": "Smoke gate started late in this session; earlier changes are not checked."
             }
-    edited = set(state["edited"])
+    edited = edited_checkouts(state)
     noticed = "unmarked" in state["notified"]
     changed: dict[str, str] = {}
     paths: dict[str, str] = {}
