@@ -279,6 +279,13 @@ table in about five minutes. If you changed app code only through shell commands
 formatter, generated code, `git apply`), the gate doesn't ask: run it yourself.
 It needs Git and a signed-in `gh` with write access to the repositories.
 
+In a headless `claude -p` session, run it in the foreground instead, with the
+PowerShell tool's longest timeout (600000 ms). `claude -p` exits when the agent ends
+its turn and stops its background tasks with it: on 2026-12-11 a background run was
+killed ten seconds in, before it reached GitHub, while the gate let the session stop
+because the client was still alive. Interactive sessions (the desktop app or the
+`claude` terminal) keep background tasks running and tell the agent when they end.
+
 - **What is tested.** The named checkouts as they are on disk, with GitHub `main` for
   every other repository. `stack_includes_change: yes` means the runner proved it ran
   exactly that content: the same commits and fingerprints, every Python package
@@ -388,7 +395,9 @@ In a Claude Code session opened at the workspace root (not inside one repository
   `smoke_remote.py` client whose record `.local/smoke/remote/<run_id>.json` names a
   live process and is younger than the 40-minute wait limit, or for the main
   checkouts a running `smoke-runner` or a live local smoke lock. When the client was
-  stopped, the block message names `smoke_remote.py wait` for its run.
+  stopped, the block message names `smoke_remote.py wait` for its run. A headless
+  `claude -p` session ends with its turn and kills such a run, so it runs the command
+  in the foreground (see [Run smoke on GitHub](#run-smoke-on-github-the-default)).
 - **Results.** A passed report allows finishing; a failed, partial or blocked one
   sends the agent back once to handle it.
 - **A removed checkout.** An edited checkout that no longer exists, such as a
