@@ -84,8 +84,8 @@ def test_installs_the_agent_hooks_and_the_smoke_permission_rules(module, root):
     assert local["permissions"]["allow"] == [
         "PowerShell(git status)",
         f"PowerShell({module.smoke_command(root)})",
-        f'PowerShell(& "{python}" "{remote}" run *)',
-        f'PowerShell(& "{python}" "{remote}" wait *)',
+        f"PowerShell({python} {remote} run *)",
+        f"PowerShell({python} {remote} wait *)",
     ]
     assert (root / ".claude/settings.json.before-bootstrap").exists()
     assert (root / ".claude/settings.local.json.before-bootstrap").exists()
@@ -152,7 +152,14 @@ def test_the_permission_rule_matches_the_gates_command(module, root):
 
 
 def test_the_remote_rules_match_the_commands_the_gate_names(module, root):
-    """The gate's run command and its wait hint start with what the rules allow."""
+    """The gate's run command and its wait hint start with what the rules allow.
+
+    Claude Code never matches a wildcard rule against a command that starts with the
+    call operator (2.1.220, checked with headless ``claude -p`` on 2026-12-11, when the
+    first real session was denied), so the commands name the interpreter bare.
+
+    Requirements: remote smoke plan step 11 and A11.
+    """
     sys.path.insert(0, str(DELIVERY / "scripts"))
     gate = importlib.import_module("smoke_gate")
     state = importlib.import_module("smoke_state")
@@ -164,6 +171,23 @@ def test_the_remote_rules_match_the_commands_the_gate_names(module, root):
     for rule, command in ((run_rule, run), (wait_rule, wait)):
         assert rule.startswith("PowerShell(") and rule.endswith(" *)")
         assert command.startswith(rule[len("PowerShell(") : -len(" *)")] + " ")
+        assert not command.startswith("&") and not command.startswith('"')
+
+
+def test_paths_that_need_quotes_keep_the_call_operator_and_get_no_wildcard_rules(module, tmp_path):
+    """No rule can allow ``& "..."`` with a wildcard, so bootstrap installs none for it.
+
+    The command still works; it asks for permission each time.
+
+    Requirements: remote smoke plan step 11.
+    """
+    sys.path.insert(0, str(DELIVERY / "scripts"))
+    state = importlib.import_module("smoke_state")
+    root = tmp_path / "my workspace"
+    prefix = state.remote_prefix(root / "keep-delivery")
+    assert prefix.startswith('& "') and "my workspace" in prefix
+    assert state.remote_rules(root / "keep-delivery") == []
+    assert module.smoke_rules(root) == [f"PowerShell({module.smoke_command(root)})"]
 
 
 def git_bash() -> str | None:

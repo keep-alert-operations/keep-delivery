@@ -312,7 +312,7 @@ def test_an_app_change_without_a_run_blocks_with_the_remote_command(session):
     result = session.stop()
     assert is_block(result)
     reason = result["reason"]
-    remote = f'scripts{os.sep}smoke_remote.py" run --workspace "{session.ws}"'
+    remote = f'scripts{os.sep}smoke_remote.py run --workspace "{session.ws}"'
     assert f'{remote} --checkout "{session.api}"' in reason
     assert "run_in_background" in reason
     assert reason.index("smoke_remote.py") < reason.index("smoke-runner")
@@ -364,7 +364,7 @@ def test_counts_from_an_older_state_file_add_up(session):
 
 def remote_line(session, *paths: Path) -> str:
     named = "".join(f' --checkout "{path}"' for path in paths)
-    return f'smoke_remote.py" run --workspace "{session.ws}"{named}'
+    return f'smoke_remote.py run --workspace "{session.ws}"{named}'
 
 
 def test_a_worktree_edited_without_a_run_blocks_with_its_remote_command(session):
@@ -428,7 +428,7 @@ def test_a_remote_run_whose_client_died_blocks_and_names_the_wait_command(sessio
     run_id = session.remote_run(session.api, pid=finished_pid())
     result = session.stop()
     assert is_block(result)
-    assert f'smoke_remote.py" wait --workspace "{session.ws}" --run-id {run_id}' in result["reason"]
+    assert f'smoke_remote.py wait --workspace "{session.ws}" --run-id {run_id}' in result["reason"]
 
 
 def test_a_remote_run_past_the_wait_limit_blocks(session):
@@ -517,7 +517,7 @@ def test_one_command_names_every_checkout_this_session_changed_in_its_folder(ses
     session.edit(path=one / "keep-api/src/app.py")
     session.edit(path=one / "keep-domain/src/app.py")
     reason = session.stop()["reason"]
-    assert reason.count("smoke_remote.py\" run") == 1
+    assert reason.count("smoke_remote.py run") == 1
     assert remote_line(session, one / "keep-api", one / "keep-domain") in reason or remote_line(
         session, one / "keep-domain", one / "keep-api"
     ) in reason
