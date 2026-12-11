@@ -1,5 +1,36 @@
 # Implementation status
 
+## 2026-12-11 Assistant: a new message cancels the waiting change (REV-81)
+
+When the user writes again in an assistant chat, keep-api cancels the chat's change cards
+still waiting for approval, in the transaction that stores the message, so only the newer
+card can be approved. The panel shrinks such a card to one line with Prepare it again.
+Branch `fix/assistant-cancel-on-new-message` in keep-design, keep-api, keep-frontend and
+this repository; not merged. This repository pins the branch heads: design `72644de`,
+api `b963ee7` and frontend `553eda9`. The lock changes only the keep-api revision. The
+pins also bring in what main merged since the last pins (design #53 and #54, api #39,
+frontend #52 and #53).
+
+- Executed on 2026-12-11 in the main checkouts on that branch:
+  - keep-api unit tests: 521 passed (two earlier runs had count-batch failures with about
+    1 GB of memory free; that file passed alone); ruff clean.
+  - The four assistant integration files on a throwaway PostgreSQL 18: 69 passed. Three of
+    the four new tests fail against keep-api main; the fourth checks what must not change.
+  - This repository's assistant unit tests: 10 passed, with the user's
+    `KEEP_LOCAL_ASSISTANT_*` variables removed from the shell.
+  - `check_docs.py`, `verify_documents.py` and `check_context.py`: passed. keep-frontend
+    type check and Prettier: clean.
+  - Independent review: no defects. Independent verification: two minor findings, fixed
+    (a `turn` event over 60 KiB now asks the client to reread the chat; the one-line card
+    hides the 409 of an Approve that lost the race). After the fixes: 135 keep-api
+    assistant unit tests and 36 `test_assistant_core.py` cases passed.
+  - Smoke S1–S4 on GitHub: passed before the review fixes (run a157e4d9) and after them
+    (run 93da4148), `stack_includes_change: yes` for keep-api, keep-frontend and this
+    repository. One run in between (6dd43360) was blocked: the runner's private ingestion
+    could not bind port 58444, which was already in use.
+- Not run: the mocked browser tests, including the two new ones, because less than 3 GB of
+  memory was free; the real-model journey on the local stack, for the same reason.
+
 ## 2026-12-10 Assistant: the selected alerts (REV-80)
 
 The alerts ticked in the Feed or in a preset's results go with each assistant message,

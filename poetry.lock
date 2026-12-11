@@ -1544,8 +1544,8 @@ uvloop = {version = ">=0.22,<1", markers = "sys_platform != \"win32\" and sys_pl
 [package.source]
 type = "git"
 url = "https://github.com/keep-alert-operations/keep-api.git"
-reference = "54c53cd14d4891b9dc9815f1a48f9eb976e0a36c"
-resolved_reference = "54c53cd14d4891b9dc9815f1a48f9eb976e0a36c"
+reference = "b963ee75693f87f53e158fe66b9ccad1495d119c"
+resolved_reference = "b963ee75693f87f53e158fe66b9ccad1495d119c"
 
 [[package]]
 name = "keep-contracts"
@@ -3330,4 +3330,4 @@ test = ["pytest"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.13,<3.14"
-content-hash = "2cfb62512f6d3771d953f8856df8048518142e2315197178be32d46289f2e910"
+content-hash = "f8f2f4a6153ab5bac804404e0e8d87a0d93557480f56ba42879229823800154f"
