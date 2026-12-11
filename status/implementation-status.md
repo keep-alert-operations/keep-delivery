@@ -28,8 +28,16 @@ frontend #52 and #53).
     (run 93da4148), `stack_includes_change: yes` for keep-api, keep-frontend and this
     repository. One run in between (6dd43360) was blocked: the runner's private ingestion
     could not bind port 58444, which was already in use.
-- Not run: the mocked browser tests, including the two new ones, because less than 3 GB of
-  memory was free; the real-model journey on the local stack, for the same reason.
+- Mocked browser tests, 2026-12-12, run against the local stack's `next dev` on 3443 (the
+  same keep-frontend checkout on this branch, with another session's uncommitted table CSS)
+  through a temporary config, one worker, Chrome: `assistant-panel`, `assistant-history`,
+  `assistant-results` and `assistant-selection` specs, 61 of 62 passed, the two new tests
+  included. The failure, REV-80's "alerts leave the selection once the index caught up",
+  failed 2 of 8 runs, alternating between its Feed and preset variants; it sends one
+  message with no waiting card, where this change's panel code does nothing. Not rerun on
+  a fresh server from main.
+- Not run: the real-model journey on the local stack (its API runs code from before this
+  change and was not restarted).
 
 ## 2026-12-10 Assistant: the selected alerts (REV-80)
 
