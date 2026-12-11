@@ -36,8 +36,20 @@ frontend #52 and #53).
   failed 2 of 8 runs, alternating between its Feed and preset variants; it sends one
   message with no waiting card, where this change's panel code does nothing. Not rerun on
   a fresh server from main.
-- Not run: the real-model journey on the local stack (its API runs code from before this
-  change and was not restarted).
+- Real model, 2026-12-12, on the local stack with Claude Haiku 5.5 after restarting only its
+  Product API on this branch (as Local Administrator in Local Demo, browser pane):
+  - A correlation rule "REV-81 check" within 10 minutes, then "Change the time to be within
+    20 minutes instead of 10." → the 10-minute card turned into the one-line cancelled card
+    as soon as the message was stored, and the new card showed 20 minutes with Approve.
+    The chat read back the old card `cancelled` with `cancelled_by_message: true` and one
+    waiting card; approving the old card through the API answered 409
+    `proposal_not_pending` and created no rule. Reopened from history after a reload, the
+    chat looked the same.
+  - A note "REV-81 check" for 2 ticked alerts, then "yes, do it" → the card was cancelled
+    and the model prepared a fresh card for the same 2 alerts with the same note.
+  - Nothing was approved; both test chats and their waiting cards stay (cards expire after
+    60 minutes). The Feed's search answered 503 `cel_unavailable` (the 1 s compiler
+    deadline) while another session ran browser tests, and recovered when they ended.
 
 ## 2026-12-10 Assistant: the selected alerts (REV-80)
 
