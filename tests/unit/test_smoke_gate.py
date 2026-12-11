@@ -817,11 +817,34 @@ def test_an_edited_worktree_removed_without_a_run_blocks_once(session):
 
 
 def test_an_edited_worktree_removed_after_a_passing_run_allows(session):
+    """Also when the report arrives in the second the session started.
+
+    ``received_at`` has whole seconds and the session's ``created_at`` fractions, so a
+    report from that same second must still count (it failed on the fast CI runner).
+    """
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    run_id = session.remote_report(worktree)
+    report = json.loads((session.reports / f"{run_id}.json").read_text(encoding="utf-8"))
+    received = datetime.fromisoformat(report["received_at"]).timestamp()
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["created_at"] = received + 0.9
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    git(session.api, "worktree", "remove", "--force", str(worktree))
+    assert session.stop() is None
+
+
+def test_a_passing_run_from_before_the_session_does_not_cover_a_removed_worktree(session):
     worktree = session.worktree()
     session.edit(path=worktree / "src/app.py")
     session.remote_report(worktree)
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["created_at"] = time.time() + 60  # the run came a minute before the session
+    path.write_text(json.dumps(saved), encoding="utf-8")
     git(session.api, "worktree", "remove", "--force", str(worktree))
-    assert session.stop() is None
+    assert is_block(session.stop())
 
 
 def test_an_edited_worktree_removed_while_its_run_is_live_allows(session):

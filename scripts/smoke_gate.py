@@ -792,7 +792,8 @@ def judge_vanished(workspace: Path, session: str, state: dict, vanished: dict[st
     content of it other than the baseline, or such a run is still live. Otherwise the
     agent is sent back once.
     """
-    since = float(state.get("created_at") or 0)
+    # received_at has whole seconds; created_at has fractions.
+    since = float(state.get("created_at") or 0) - 1
     reports = [
         r
         for r in remote_reports(workspace)
