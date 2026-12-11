@@ -537,6 +537,21 @@ def remote_command(workspace: Path, paths: list[str]) -> str:
     )
 
 
+def as_written(workspace: Path, what: str = "this command") -> str:
+    """How to pass a remote command so the bootstrap allow rule matches it.
+
+    Without this, agents in headless trials on 2026-12-11 ran the command with Bash or
+    added ``&`` and quotes, and the permission check denied both forms.
+    """
+    if smoke_state.remote_rules(stack_delivery(workspace)):
+        return (
+            f"Pass {what} to the PowerShell tool exactly as written, without adding & or "
+            "quotes: the allow rule matches only this form, so any other form waits for "
+            "permission"
+        )
+    return f"Pass {what} to the PowerShell tool; its paths need quotes, so it asks for permission"
+
+
 def smoke_dir(workspace: Path) -> Path:
     return workspace / "keep-delivery/.local/smoke"
 
@@ -648,13 +663,14 @@ def missing_message(workspace: Path, groups: list[dict], notes: list[str], local
     lines += notes
     if len(groups) == 1:
         lines.append(
-            "Run S1-S4 on GitHub with this command, in the background (run_in_background), "
-            "and finish after it ends:"
+            "Run S1-S4 on GitHub with the PowerShell tool, in the background (run_in_background), "
+            f"and finish after it ends. {as_written(workspace)}:"
         )
     else:
         lines.append(
-            "Run S1-S4 on GitHub with these commands, one per task folder, in the background "
-            "(run_in_background), and finish after they end; each folder needs its own passing run:"
+            "Run S1-S4 on GitHub with the PowerShell tool, one command per task folder, in the "
+            "background (run_in_background), and finish after they end; each folder needs its own "
+            f"passing run. {as_written(workspace, 'these commands')}:"
         )
     lines += [remote_command(workspace, group["paths"]) for group in groups]
     lines.append(
@@ -694,7 +710,7 @@ def failure_message(workspace: Path, failures: list[dict], missing: list[dict]) 
         "the local stack instead). This message is shown once."
     )
     if missing:
-        lines.append("Not tested yet:")
+        lines.append(f"Not tested yet. {as_written(workspace, 'these commands')}:")
         lines += [remote_command(workspace, group["paths"]) for group in missing]
     else:
         lines.append("The next stop is allowed.")
@@ -874,7 +890,8 @@ def judge(
                 )
                 notes.append(
                     f"Smoke run {run.get('run_id')} for this content stopped without a result. "
-                    f"Collect it with: {wait}"
+                    f"Collect it in the background with this command. {as_written(workspace)}: "
+                    f"{wait}"
                 )
         for report in reports:
             if covers(report, mine) and not proven(report):

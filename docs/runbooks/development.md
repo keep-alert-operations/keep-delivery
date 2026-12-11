@@ -270,8 +270,11 @@ no `&` and no quotes around the interpreter and script: Claude Code never matche
 wildcard allow rule against a command that starts with `&` (checked with CLI
 2.1.220 on 2026-12-11). If the workspace path needs quotes (spaces), the gate names
 `& "..."` instead, bootstrap adds no rule for it, and each run asks for permission.
-Agents run it with the
-shell tool's `run_in_background` and finish after it ends; it ends with a results
+Agents pass it to the
+PowerShell tool exactly as the gate names it, with `run_in_background`, and finish
+after it ends. In headless trials on 2026-12-11, agents given only the command ran
+it with Bash, or added `&` and quotes in PowerShell, and both were denied; the gate
+now says which tool and form to use. It ends with a results
 table in about five minutes. If you changed app code only through shell commands (a
 formatter, generated code, `git apply`), the gate doesn't ask: run it yourself.
 It needs Git and a signed-in `gh` with write access to the repositories.

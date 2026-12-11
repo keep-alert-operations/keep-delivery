@@ -320,6 +320,33 @@ def test_an_app_change_without_a_run_blocks_with_the_remote_command(session):
     assert f'scripts{os.sep}smoke.py" run --workspace "{session.ws}"' in reason
 
 
+def test_the_block_says_to_pass_the_remote_command_to_powershell_as_written(session):
+    """A11: agents told only the command ran it with Bash or added & and quotes.
+
+    Both forms were denied in headless trials on 2026-12-11, because the allow rule
+    matches only the bare PowerShell form; with this sentence they used it as written.
+
+    Requirements: remote smoke plan A11 and step 11.
+    """
+    session.edit()
+    reason = session.stop()["reason"]
+    sentence = "Pass this command to the PowerShell tool exactly as written, without adding & or quotes"
+    assert sentence in reason
+    assert reason.index(sentence) < reason.index("smoke_remote.py run")
+
+
+def test_a_workspace_path_that_needs_quotes_says_the_command_asks(tmp_path):
+    """No allow rule can match the quoted form, so the gate says it will ask.
+
+    Requirements: remote smoke plan step 11.
+    """
+    workspace = tmp_path / "my workspace"
+    (workspace / "keep-delivery").mkdir(parents=True)
+    advice = gate.as_written(workspace)
+    assert "PowerShell tool" in advice and "asks for permission" in advice
+    assert "exactly as written" not in advice
+
+
 def test_a_missing_run_blocks_every_stop_up_to_the_safety_limit(session):
     session.edit()
     for _ in range(gate.MAX_MISSING_BLOCKS):
