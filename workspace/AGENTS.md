@@ -168,8 +168,9 @@ where applicable. Read the following sections when their trigger applies:
 - Finish rule: after an app change (anything but docs, CI and agent files), in a
   worktree or a main checkout, run smoke S1–S4 on GitHub before finishing, in the
   background (`run_in_background`), and finish after it ends:
-  `& "<root>\keep-delivery\.venv\Scripts\python.exe" "<root>\keep-delivery\scripts\smoke_remote.py" run --workspace "<root>" --checkout "<checkout>"`,
-  the form bootstrap allows without a prompt. Use one run per task folder
+  `<root>\keep-delivery\.venv\Scripts\python.exe <root>\keep-delivery\scripts\smoke_remote.py run --workspace "<root>" --checkout "<checkout>"`,
+  the form bootstrap allows without a prompt (no `&` or quotes before `run`: an
+  allow rule never matches a command that starts with `&`). Use one run per task folder
   (`.wt/<task>/` or the workspace root), with a `--checkout` for each checkout you
   changed there. It tests uncommitted work and starts nothing on this computer.
   The smoke gate blocks finishing until a passing run covers what this session

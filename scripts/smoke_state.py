@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -299,10 +300,23 @@ def smoke_command(workspace: Path, stack_delivery: Path) -> str:
     return f'& "{python}" "{script}" run --workspace "{Path(workspace)}"'
 
 
+_BARE_PATH = re.compile(r"[A-Za-z0-9_.:\\/-]+")
+
+
 def remote_prefix(stack_delivery: Path) -> str:
-    """The start of every ``smoke_remote.py`` command the finish gate names."""
+    """The start of every ``smoke_remote.py`` command the finish gate names.
+
+    Claude Code matches a wildcard PowerShell allow rule only against a command that
+    doesn't start with the call operator: ``& "python.exe" "script.py" run *`` never
+    matched, ``python.exe script.py run *`` did (CLI 2.1.220, headless ``claude -p``
+    runs on 2026-12-11). So the interpreter and script are named bare when their paths
+    need no quotes; otherwise the command needs ``& "..."`` and asks for permission.
+    """
+    python = _delivery_python(stack_delivery)
     script = Path(stack_delivery) / "scripts/smoke_remote.py"
-    return f'& "{_delivery_python(stack_delivery)}" "{script}"'
+    if _BARE_PATH.fullmatch(str(python)) and _BARE_PATH.fullmatch(str(script)):
+        return f"{python} {script}"
+    return f'& "{python}" "{script}"'
 
 
 def remote_command(workspace: Path, stack_delivery: Path, checkouts: list[Path]) -> str:
@@ -321,8 +335,11 @@ def remote_rules(stack_delivery: Path) -> list[str]:
 
     The checkout paths vary, so the rules can't be exact; ``smoke_remote.py`` itself
     refuses checkouts outside the workspace and repositories outside the manifest.
+    None when the command needs the call operator, which no wildcard rule allows.
     """
     prefix = remote_prefix(stack_delivery)
+    if prefix.startswith("&"):
+        return []
     return [f"PowerShell({prefix} run *)", f"PowerShell({prefix} wait *)"]
 
 

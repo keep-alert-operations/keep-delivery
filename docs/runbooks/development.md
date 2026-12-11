@@ -260,12 +260,17 @@ the main checkouts. Uncommitted edits are included, so no commit or pushed branc
 needed:
 
 ```powershell
-& "<workspace>\keep-delivery\.venv\Scripts\python.exe" "<workspace>\keep-delivery\scripts\smoke_remote.py" run --workspace "<workspace>" --checkout "<workspace>\.wt\<task>\keep-api" --checkout "<workspace>\.wt\<task>\keep-domain"
+<workspace>\keep-delivery\.venv\Scripts\python.exe <workspace>\keep-delivery\scripts\smoke_remote.py run --workspace "<workspace>" --checkout "<workspace>\.wt\<task>\keep-api" --checkout "<workspace>\.wt\<task>\keep-domain"
 ```
 
 Changes in two folders need two runs, one per folder. In a Claude Code session the
 [finish gate](#the-finish-gate) names the exact command for each folder; bootstrap
-allows `smoke_remote.py run` and `wait` without a prompt. Agents run it with the
+allows `smoke_remote.py run` and `wait` without a prompt. Keep the form above, with
+no `&` and no quotes around the interpreter and script: Claude Code never matches a
+wildcard allow rule against a command that starts with `&` (checked with CLI
+2.1.220 on 2026-12-11). If the workspace path needs quotes (spaces), the gate names
+`& "..."` instead, bootstrap adds no rule for it, and each run asks for permission.
+Agents run it with the
 shell tool's `run_in_background` and finish after it ends; it ends with a results
 table in about five minutes. If you changed app code only through shell commands (a
 formatter, generated code, `git apply`), the gate doesn't ask: run it yourself.
@@ -350,7 +355,7 @@ from `workspace/.claude/`:
 
 - the `scripts/smoke_gate.py` hooks in `.claude/settings.json`;
 - allow rules in `.claude/settings.local.json` for `smoke_remote.py run` and `wait`
-  with any arguments, and for the exact local command;
+  with any arguments (named without `&`, as above), and for the exact local command;
 - the `smoke-runner` subagent (`.claude/agents/smoke-runner.md`: Haiku, PowerShell
   and Read only, runs the local command once and returns its table), for local runs.
 
