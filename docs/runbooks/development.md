@@ -254,15 +254,22 @@ uploads the work to test, starts the whole stack from empty on a throwaway Linux
 machine, runs S1–S4 there with a real Chrome, and brings the report back. Sessions
 don't wait for each other. The job took about four minutes on 2026-12-10.
 
-Name every changed checkout of the task. Uncommitted edits are included, so no commit
-or pushed branch is needed:
+Run it after an app change, before you finish. Name every checkout of the task folder
+that you changed: the folder is `.wt/<task>/` for worktrees, or the workspace root for
+the main checkouts. Uncommitted edits are included, so no commit or pushed branch is
+needed:
 
 ```powershell
 & "<workspace>\keep-delivery\.venv\Scripts\python.exe" "<workspace>\keep-delivery\scripts\smoke_remote.py" run --workspace "<workspace>" --checkout "<workspace>\.wt\<task>\keep-api" --checkout "<workspace>\.wt\<task>\keep-domain"
 ```
 
-It needs Git and a signed-in `gh` with write access to the repositories. Run it in the
-background and go on; it ends with a results table.
+Changes in two folders need two runs, one per folder. In a Claude Code session the
+[finish gate](#the-finish-gate) names the exact command for each folder; bootstrap
+allows `smoke_remote.py run` and `wait` without a prompt. Agents run it with the
+shell tool's `run_in_background` and finish after it ends; it ends with a results
+table in about five minutes. If you changed app code only through shell commands (a
+formatter, generated code, `git apply`), the gate doesn't ask: run it yourself.
+It needs Git and a signed-in `gh` with write access to the repositories.
 
 - **What is tested.** The named checkouts as they are on disk, with GitHub `main` for
   every other repository. `stack_includes_change: yes` means the runner proved it ran
@@ -297,11 +304,10 @@ background and go on; it ends with a results table.
   compares the two. The workflow checks requests and publishes results with the code on
   `main`, and starts the stack with the keep-delivery under test.
 
-### One command and the finish gate
+### Run smoke locally
 
-Use the local run for a manual check on a stack that already runs, when the user asks
-for it, or when the finish gate below names it: the gate doesn't read reports from
-GitHub yet.
+Use the local run only for a manual check on a stack that already runs, or when the
+user asks for it. It tests the main checkouts the stack runs from, never a worktree.
 `scripts/smoke.py` runs S1–S4 below against the running local stack, in order, and
 writes a report. Run it from the stack's own `keep-delivery`, the checkout whose
 `.local/` and dev server form the running stack:
@@ -337,42 +343,60 @@ writes a report. Run it from the stack's own `keep-delivery`, the checkout whose
   already has an active incident: five or six alerts and one incident, each named
   with the run ID.
 
-**The finish gate.** `python scripts/workspace.py bootstrap` installs three things
-at the workspace root from `workspace/.claude/`:
+### The finish gate
 
-- the `smoke-runner` subagent (`.claude/agents/smoke-runner.md`: Haiku, PowerShell
-  and Read only, runs the command above once and returns its table);
+`python scripts/workspace.py bootstrap` installs three things at the workspace root
+from `workspace/.claude/`:
+
 - the `scripts/smoke_gate.py` hooks in `.claude/settings.json`;
-- an allow rule for the exact local command in `.claude/settings.local.json`.
+- allow rules in `.claude/settings.local.json` for `smoke_remote.py run` and `wait`
+  with any arguments, and for the exact local command;
+- the `smoke-runner` subagent (`.claude/agents/smoke-runner.md`: Haiku, PowerShell
+  and Read only, runs the local command once and returns its table), for local runs.
 
 In a Claude Code session opened at the workspace root (not inside one repository):
 
-- The gate records each app repo checkout's content fingerprint when the session
-  starts (main checkouts) or when a tool call first names it (worktrees such as
-  `.wt/<task>/<repo>`). Any content change counts as an app change except
-  `*.md`, `docs/`, `.github/` and `.claude/`, and in delivery `workspace/`,
-  `status/` and `qualification/`. `keep-design` is never an app repository.
-- After an app change in a stack checkout (a main repository, which the local
-  stack runs from), finishing is blocked until a report covers the current content
-  of the changed stack checkouts and its `run_id` appears in a finished
-  `smoke-runner` subagent of the session that ran on Haiku. The block message names
-  the subagent and the command.
-- A change only in worktrees never blocks: the running stack doesn't load it, so
-  no smoke run can test it. The session gets one notice, and the gate asks for a
-  run once the change reaches a stack checkout during a session (main checkouts
-  are fingerprinted when it starts). When both changed, only the stack checkouts
-  need a covering report.
-- While the subagent runs, a stop is allowed. A passed report allows finishing; a
-  failed, partial or blocked one sends the agent back once to handle it.
-- A missing run blocks every stop, except once per code state when the agent is
+- **What counts.** The gate records each app repo checkout's content fingerprint
+  when the session starts (main checkouts) or when a tool call first names it
+  (worktrees such as `.wt/<task>/<repo>`). It counts only checkouts this session
+  changed with its Edit, Write, MultiEdit or NotebookEdit tools, in a file git doesn't
+  ignore. Any content change counts as an app change except `*.md`, `docs/`,
+  `.github/` and `.claude/`, and in delivery `workspace/`, `status/` and
+  `qualification/`. `keep-design` is never an app repository.
+- **What doesn't.** Content changed by a pull, by another session, or only through
+  shell commands never blocks; the user sees one notice per session about it, and
+  the agent doesn't. So an agent that changed app code only through shell commands
+  runs the GitHub smoke itself: the gate doesn't ask.
+- **What it asks for.** The changed checkouts are grouped by task folder
+  (`.wt/<task>/` or the workspace root). The block message names one
+  `smoke_remote.py run` command per folder, with a `--checkout` for each changed
+  checkout, and each folder needs its own covering run.
+- **What covers a folder.** A report in `.local/smoke/reports/` with
+  `source: github` whose checkout rows hold the current fingerprints, that passed with
+  `stack_includes_change: yes`. A remote run needs no subagent. For the main checkouts
+  a local report also counts when its `run_id` appears in a finished `smoke-runner`
+  subagent of the session that ran on Haiku; the local stack can't test a worktree.
+- **While a run is in progress**, a stop is allowed without counting: a
+  `smoke_remote.py` client whose record `.local/smoke/remote/<run_id>.json` names a
+  live process and is younger than the 40-minute wait limit, or for the main
+  checkouts a running `smoke-runner` or a live local smoke lock. When the client was
+  stopped, the block message names `smoke_remote.py wait` for its run.
+- **Results.** A passed report allows finishing; a failed, partial or blocked one
+  sends the agent back once to handle it.
+- **A removed checkout.** An edited checkout that no longer exists, such as a
+  worktree removed after the work, counts as tested when a passing GitHub run during
+  the session tested changed content of it, or such a run is still live. Otherwise
+  the agent is sent back once.
+- **A missing run** blocks every stop, except once per code state when the agent is
   waiting for the user's answer: its last message says so, or the app's wrap_up is
   blocked on the user. A follow-up question at the end of a finished report doesn't
   count. After five blocks in the session, across code states, the gate lets that
-  stop and every later one through, with one message, so a broken stack can't
-  trap a session.
+  stop and every later one through, with one message, so a broken setup can't trap
+  a session.
 - Committing tested content keeps it covered. A change to the fingerprint
   algorithm (`ALGORITHM_VERSION` in `scripts/smoke_state.py`) invalidates older
-  reports. A missing gate script never blocks.
+  reports. A missing gate script never blocks, and a session file from an older gate
+  counts nothing until the session's next edit.
 
 ### Environment, startup and readiness
 

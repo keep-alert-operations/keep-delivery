@@ -282,17 +282,48 @@ def head(checkout: Checkout) -> dict:
     return {"branch": branch, "commit": commit}
 
 
+def _delivery_python(stack_delivery: Path) -> Path:
+    if os.name != "nt":
+        return Path(stack_delivery) / ".venv/bin/python"
+    return Path(stack_delivery) / ".venv/Scripts/python.exe"
+
+
 def smoke_command(workspace: Path, stack_delivery: Path) -> str:
     """The exact PowerShell command the smoke-runner runs.
 
     The finish gate's message and the bootstrap permission rule both use this
     string, so a rule that allows it matches the command character for character.
     """
-    python = Path(stack_delivery) / ".venv/Scripts/python.exe"
-    if os.name != "nt":
-        python = Path(stack_delivery) / ".venv/bin/python"
+    python = _delivery_python(stack_delivery)
     script = Path(stack_delivery) / "scripts/smoke.py"
     return f'& "{python}" "{script}" run --workspace "{Path(workspace)}"'
+
+
+def remote_prefix(stack_delivery: Path) -> str:
+    """The start of every ``smoke_remote.py`` command the finish gate names."""
+    script = Path(stack_delivery) / "scripts/smoke_remote.py"
+    return f'& "{_delivery_python(stack_delivery)}" "{script}"'
+
+
+def remote_command(workspace: Path, stack_delivery: Path, checkouts: list[Path]) -> str:
+    """The PowerShell command that runs S1-S4 on GitHub for one task folder's checkouts."""
+    named = "".join(f' --checkout "{Path(path)}"' for path in checkouts)
+    return f'{remote_prefix(stack_delivery)} run --workspace "{Path(workspace)}"{named}'
+
+
+def remote_wait_command(workspace: Path, stack_delivery: Path, run_id: str) -> str:
+    """The PowerShell command that collects a remote run whose client stopped."""
+    return f'{remote_prefix(stack_delivery)} wait --workspace "{Path(workspace)}" --run-id {run_id}'
+
+
+def remote_rules(stack_delivery: Path) -> list[str]:
+    """Permission rules for ``smoke_remote.py run`` and ``wait`` with any arguments.
+
+    The checkout paths vary, so the rules can't be exact; ``smoke_remote.py`` itself
+    refuses checkouts outside the workspace and repositories outside the manifest.
+    """
+    prefix = remote_prefix(stack_delivery)
+    return [f"PowerShell({prefix} run *)", f"PowerShell({prefix} wait *)"]
 
 
 def read_json(path: Path) -> dict | list | None:

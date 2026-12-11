@@ -294,7 +294,8 @@ report; S3's browser check and the S4 incident lifecycle are now written tests
 runbook listed as manual. Bootstrap installs a `smoke-runner` subagent (Haiku) and
 the `smoke_gate.py` hooks at the workspace root: after an app change a session
 can't finish until that subagent has run the command on the current content. See
-the development runbook, "One command and the finish gate". Branch
+the development runbook, "Run smoke locally" and "The finish gate" (one section
+named "One command and the finish gate" until 2026-12-10). Branch
 `feat/smoke-runner` in frontend and delivery; tooling only, no REV entry.
 
 - Executed on 2026-11-19 on the branch code:

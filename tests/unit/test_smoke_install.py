@@ -1,7 +1,9 @@
 """Bootstrap installs the smoke-runner agent and the smoke finish gate safely.
 
 Requirements: smoke-runner plan (.plans/2026-11-18-smoke-runner.md) A12 and A13;
-user decision 2026-11-19 (Q3: allow the exact smoke command only).
+user decision 2026-11-19 (Q3: allow the exact local smoke command), widened by the
+remote smoke plan (.plans/2026-12-10-remote-smoke.md, approved 2026-12-10) step 11:
+`smoke_remote.py run` and `wait` with any arguments.
 """
 
 from __future__ import annotations
@@ -60,7 +62,7 @@ def snapshot(root: Path) -> dict:
     }
 
 
-def test_installs_the_agent_hooks_and_one_permission_rule(module, root):
+def test_installs_the_agent_hooks_and_the_smoke_permission_rules(module, root):
     changes = install(module, root)
     assert len(changes) == 3
     agent = root / ".claude/agents/smoke-runner.md"
@@ -75,9 +77,15 @@ def test_installs_the_agent_hooks_and_one_permission_rule(module, root):
         assert '"C:/Python/python.exe" -B' in commands[0]
     local = json.loads((root / ".claude/settings.local.json").read_text())
     assert local["hooks"]["WorktreeCreate"][0]["hooks"][0]["command"] == "x"
+    remote = root / "keep-delivery/scripts/smoke_remote.py"
+    python = root / "keep-delivery/.venv/Scripts/python.exe"
+    if os.name != "nt":
+        python = root / "keep-delivery/.venv/bin/python"
     assert local["permissions"]["allow"] == [
         "PowerShell(git status)",
         f"PowerShell({module.smoke_command(root)})",
+        f'PowerShell(& "{python}" "{remote}" run *)',
+        f'PowerShell(& "{python}" "{remote}" wait *)',
     ]
     assert (root / ".claude/settings.json.before-bootstrap").exists()
     assert (root / ".claude/settings.local.json.before-bootstrap").exists()
@@ -141,6 +149,21 @@ def test_the_permission_rule_matches_the_gates_command(module, root):
     os.environ.pop("CLAUDE_PROJECT_DIR", None)
     (root / "keep-delivery").mkdir()
     assert gate.smoke_command(root) == module.smoke_command(root)
+
+
+def test_the_remote_rules_match_the_commands_the_gate_names(module, root):
+    """The gate's run command and its wait hint start with what the rules allow."""
+    sys.path.insert(0, str(DELIVERY / "scripts"))
+    gate = importlib.import_module("smoke_gate")
+    state = importlib.import_module("smoke_state")
+    os.environ.pop("CLAUDE_PROJECT_DIR", None)
+    (root / "keep-delivery").mkdir()
+    run_rule, wait_rule = module.smoke_rules(root)[1:]
+    run = gate.remote_command(root, [str(root / ".wt/task/keep-api")])
+    wait = state.remote_wait_command(root, gate.stack_delivery(root), "0" * 8)
+    for rule, command in ((run_rule, run), (wait_rule, wait)):
+        assert rule.startswith("PowerShell(") and rule.endswith(" *)")
+        assert command.startswith(rule[len("PowerShell(") : -len(" *)")] + " ")
 
 
 def git_bash() -> str | None:

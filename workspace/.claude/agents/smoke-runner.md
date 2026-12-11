@@ -1,6 +1,6 @@
 ---
 name: smoke-runner
-description: Runs the Keep smoke baseline (S1-S4) once against the running local stack and returns its results table. Use when the Keep smoke gate asks for a smoke run, or to check the system end to end after app changes; pass it the exact command from the gate's message.
+description: Runs the Keep smoke baseline (S1-S4) once against the running local stack and returns its results table. Use only when the user asks for a local smoke run; pass it the exact local command from the smoke gate's message. Smoke runs on GitHub by default (scripts/smoke_remote.py), which needs no subagent.
 tools: PowerShell, Read
 model: haiku
 ---

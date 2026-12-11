@@ -12,8 +12,9 @@ python scripts/workspace.py inventory --output .local/workspace-inventory.json
 ```
 
 On Linux/macOS use `.venv/bin/python`. Install Python 3.13, Poetry 2.3.1, Node.js
-22.17 or newer, npm and Git first. Authenticate Git for the private organization
-repositories using your approved credential helper. Open the **parent directory**
+22.17 or newer, npm and Git first. The repositories are public; authenticate Git and
+`gh` with your approved credential helper to push branches and to run smoke on
+GitHub, which needs write access. Open the **parent directory**
 in your agent/editor; `AGENTS.md` there covers the complete system.
 
 ## Agent guidance
@@ -208,14 +209,23 @@ retain their explicit service bindings; skipped checks are not qualification.
 
 ## Build and CI
 
+All eleven `keep-*` repositories are public on GitHub (checked with `gh repo list` on
+2026-12-10); they were private when the credential setup below was written. Anyone can
+read their branches, Actions logs and artifacts, and standard GitHub-hosted runners
+are free for them. The smoke workflow `.github/workflows/smoke.yml` uses no secret: see
+the [development runbook](runbooks/development.md#run-smoke-on-github-the-default),
+"Run smoke on GitHub (the default)". The image builds and the `Checks` workflows
+still pass `KEEP_REPOSITORIES_TOKEN` as described below.
+
 Every application repository and migrations owns its Dockerfile. Build from that
-repository's root. Private Git dependencies use a BuildKit secret:
+repository's root. Git dependencies on the other Keep repositories use a BuildKit
+secret:
 
 ```sh
 docker build --secret id=github_token,env=KEEP_REPOSITORIES_TOKEN -t keep-api:local .
 ```
 
-The token needs read access to the selected private repositories; it is not written
+The token needs read access to the selected repositories; it is not written
 into image layers or dependency URLs. Do not commit it. Frontend builds also require
 the trusted `KEEP_BACKEND_URL` build argument. Record immutable resulting image
 digests, SBOM and scan evidence before a release; development base-image tags are
@@ -224,14 +234,15 @@ not a company runtime qualification.
 GitHub Actions workflows requiring sibling code use the repository/organization
 secret `KEEP_REPOSITORIES_TOKEN` with read-only contents access to the Keep
 repositories. Supply this through the organization's approved credentials process.
-Default repository-scoped `GITHUB_TOKEN` cannot read sibling private repositories.
+Default repository-scoped `GITHUB_TOKEN` could not read sibling repositories while
+they were private.
 Bootstrap publishes source and workflows; it does not establish CI credentials or
 claim that remote checks, image builds or production qualification succeeded.
 
 The secret must be available to `keep-api`, `keep-ingestion`,
 `keep-processor`, `keep-correlation`, `keep-indexer`, `keep-domain`,
 `keep-frontend` and `keep-delivery`. Delivery bootstraps the pinned workspace,
-so the credential must cover all eleven private workspace repositories. Use a
+so the credential must cover all eleven workspace repositories. Use a
 dedicated credential with read-only Contents permission. Configure its value
 directly in Actions secrets; do not paste it into chat, commit it, or substitute
 a developer's general-purpose GitHub login token. After configuring access,
@@ -239,9 +250,9 @@ rerun the failed jobs and inspect their results: the credential preflight failur
 means the later checks have not executed on GitHub.
 
 The organization was verified on GitHub Free on 2026-10-01. On that plan,
-organization secrets are unavailable to private repositories, so configure this
-as a **repository secret in each of the eight consumers**. An organization secret
-alone will not unblock these jobs. See
+organization secrets are unavailable to private repositories, which these were then,
+so the secret is configured as a **repository secret in each of the eight
+consumers**. See
 [GitHub's secret availability rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets#creating-secrets-for-an-organization).
 
 The dedicated `Keep CI repository reader` credential was configured in all eight
@@ -254,7 +265,7 @@ workflows; secret values must remain outside source control.
 
 Frontend checkout uses `persist-credentials: false`. Otherwise the checkout
 action's repository-scoped GitHub authorization header overrides the credential
-helper when npm fetches the private contracts repository from the checkout.
+helper when npm fetches the contracts repository from the checkout.
 
 The retained `keep` monorepo's `application-checks` workflow was disabled on
 2026-10-01 at the user's request. Its backend/frontend jobs are retired following
