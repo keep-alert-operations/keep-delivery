@@ -1,5 +1,31 @@
 # Implementation status
 
+## 2026-12-12 Assistant: an answered answer keeps no reply choices (REV-79)
+
+The user reported that an answer's suggested replies stayed selectable after they picked
+one. Replies now answer only the latest question. An answer that a user message
+follows, from a picked reply or a typed message, keeps no reply list, also in a chat
+reopened from history. Its Show in Feed and Open links stay, and a send the server never
+stored brings the list back. This is a user-requested correction of the REV-79 panel,
+with no new REV and no spec change. `DESIGN.md` records the rule next to the choice
+list. Merged as frontend #61 `6880964`, and this repository pins that merge commit.
+Nothing else lies between the previous frontend pin and this one.
+
+- Mocked browser tests, 2026-12-12, against the local stack's `next dev` on 3443, which
+  served the keep-frontend main checkout with the change applied temporarily, temporary
+  config, one worker, Chrome:
+  - "replies are one list of choices that goes once one is chosen" (rewritten; it used
+    to assert that the replies were enabled again after the turn) and "a reopened chat
+    keeps replies only on the unanswered answer" (new) fail on frontend main `dd8cb8d`
+    (`Expected: 0, Received: 1` and `Expected: 1, Received: 2`) and pass with the change.
+- keep-frontend type check and Prettier: clean. CI `verify` passed on the pull request
+  and on the push.
+- Smoke S1–S4 on GitHub: passed (run 2f03de2f), `stack_includes_change: yes` for
+  keep-frontend.
+- Not run: the other mocked assistant specs and the full frontend browser suite, because
+  the laptop had 2.1 GB free, and the change on real chats in the local stack (sign-in
+  needed).
+
 ## 2026-12-12 Assistant: Up and Down recall sent messages in the composer (REV-79)
 
 The user asked that the assistant's message box use the keyboard arrows to walk the
