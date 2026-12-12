@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Workspace setup, local dependencies, deployments, release inventory and system verification."
 requires-python = ">=3.13,<3.14"
 dependencies = [
-  "keep-api @ git+https://github.com/keep-alert-operations/keep-api.git@54c53cd14d4891b9dc9815f1a48f9eb976e0a36c",
+  "keep-api @ git+https://github.com/keep-alert-operations/keep-api.git@1c6f1aa626b9f139a6eb6a4e477ef06a6db45931",
   "keep-ingestion @ git+https://github.com/keep-alert-operations/keep-ingestion.git@03ae6cdc6342f862474cd6d970040cf7f11c0054",
   "keep-processor @ git+https://github.com/keep-alert-operations/keep-processor.git@df8373b5c96dbc2c67458e86b0074f3ab868d5ba",
   "keep-correlation @ git+https://github.com/keep-alert-operations/keep-correlation.git@66ad8ba20378167acae4dcf290ae91948c3838e3",

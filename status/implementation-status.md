@@ -1,5 +1,84 @@
 # Implementation status
 
+## 2026-12-11 Assistant: a new message cancels the waiting change (REV-81)
+
+When the user writes again in an assistant chat, keep-api cancels the chat's change cards
+still waiting for approval, in the transaction that stores the message, so only the newer
+card can be approved. The panel shrinks such a card to one line with Prepare it again.
+Branch `fix/assistant-cancel-on-new-message` in keep-design, keep-api, keep-frontend and
+this repository; not merged. This repository pins the branch heads: design `72644de`,
+api `b963ee7` and frontend `553eda9`. The lock changes only the keep-api revision. The
+pins also bring in what main merged since the last pins (design #53 and #54, api #39,
+frontend #52 and #53).
+
+- Executed on 2026-12-11 in the main checkouts on that branch:
+  - keep-api unit tests: 521 passed (two earlier runs had count-batch failures with about
+    1 GB of memory free; that file passed alone); ruff clean.
+  - The four assistant integration files on a throwaway PostgreSQL 18: 69 passed. Three of
+    the four new tests fail against keep-api main; the fourth checks what must not change.
+  - This repository's assistant unit tests: 10 passed, with the user's
+    `KEEP_LOCAL_ASSISTANT_*` variables removed from the shell.
+  - `check_docs.py`, `verify_documents.py` and `check_context.py`: passed. keep-frontend
+    type check and Prettier: clean.
+  - Independent review: no defects. Independent verification: two minor findings, fixed
+    (a `turn` event over 60 KiB now asks the client to reread the chat; the one-line card
+    hides the 409 of an Approve that lost the race). After the fixes: 135 keep-api
+    assistant unit tests and 36 `test_assistant_core.py` cases passed.
+  - Smoke S1–S4 on GitHub: passed before the review fixes (run a157e4d9) and after them
+    (run 93da4148), `stack_includes_change: yes` for keep-api, keep-frontend and this
+    repository. One run in between (6dd43360) was blocked: the runner's private ingestion
+    could not bind port 58444, which was already in use.
+- Mocked browser tests, 2026-12-12, run against the local stack's `next dev` on 3443 (the
+  same keep-frontend checkout on this branch, with another session's uncommitted table CSS)
+  through a temporary config, one worker, Chrome: `assistant-panel`, `assistant-history`,
+  `assistant-results` and `assistant-selection` specs, 61 of 62 passed, the two new tests
+  included. The failure, REV-80's "alerts leave the selection once the index caught up",
+  failed 2 of 8 runs, alternating between its Feed and preset variants; it sends one
+  message with no waiting card, where this change's panel code does nothing. Not rerun on
+  a fresh server from main.
+- Real model, 2026-12-12, on the local stack with Claude Haiku 5.5 after restarting only its
+  Product API on this branch (as Local Administrator in Local Demo, browser pane):
+  - A correlation rule "REV-81 check" within 10 minutes, then "Change the time to be within
+    20 minutes instead of 10." → the 10-minute card turned into the one-line cancelled card
+    as soon as the message was stored, and the new card showed 20 minutes with Approve.
+    The chat read back the old card `cancelled` with `cancelled_by_message: true` and one
+    waiting card; approving the old card through the API answered 409
+    `proposal_not_pending` and created no rule. Reopened from history after a reload, the
+    chat looked the same.
+  - A note "REV-81 check" for 2 ticked alerts, then "yes, do it" → the card was cancelled
+    and the model prepared a fresh card for the same 2 alerts with the same note.
+  - Nothing was approved; both test chats and their waiting cards stay (cards expire after
+    60 minutes). The Feed's search answered 503 `cel_unavailable` (the 1 s compiler
+    deadline) while another session ran browser tests, and recovered when they ended.
+- Later the same day, before merging, the user found that Prepare it again still left two
+  cards waiting. The user's rule: a chat has one card waiting, so storing a new waiting card
+  (Prepare it again, or a turn's reply) replaces the chat's other waiting cards, the one it
+  was built from included. The reason becomes `cancelled_by` (`message` or `newer_change`;
+  `cancelled_by_message: true` above reads as `message`). Merged on 2026-12-12 as design
+  #55 `d6c97c5`, api #40 `1c6f1aa` and frontend #55 `4b552a7` (heads `0c58071`, `72be8b0`
+  and `c8ed685`); this repository pins those merge commits (the lock changes only the
+  keep-api revision). Executed on 2026-12-12 in the main checkouts:
+  - keep-api assistant unit tests: 138 passed; ruff clean.
+  - The four assistant integration files on a throwaway PostgreSQL 18: 72 passed. Against
+    api `b963ee7` the three new replacement tests and REV-79's
+    `test_prepare_again_uses_current_state` fail; the fourth new test checks what must not
+    change (approving, expired and other chats' cards, Undo). REV-80's
+    `test_selected_alerts_are_assigned_after_approval` approved the card it had prepared
+    again from; it now approves the new card and checks that the old one answers 409.
+  - Mocked browser tests on the stack's `next dev` on 3443, as above: 64 passed. The three
+    new or extended cases and the reopened-chat case fail with the panel files of
+    `553eda9`.
+  - Independent review: no defects. Smoke S1–S4 on GitHub: passed (runs f32351fe and
+    35596686, `stack_includes_change: yes` for keep-api, keep-frontend and this repository).
+  - Real model (Haiku 5.5, the stack's Product API restarted on this branch): rule "REV-81
+    replace check" within 10 minutes, then "20 minutes instead of 10", then Prepare it
+    again on the cancelled 10-minute card → a new 10-minute card with Approve, and the
+    20-minute card became "Replaced by a newer change · nothing changed." with Prepare it
+    again: one Approve in the chat. The chat read back `cancelled`/`message`,
+    `cancelled`/`newer_change` and one `pending` card; approving the replaced card through
+    the API answered 409 `proposal_not_pending`; no rule was created. Reopened from history
+    it looked the same. Nothing was approved; the waiting card expires after 60 minutes.
+
 ## 2026-12-10 Assistant: the selected alerts (REV-80)
 
 The alerts ticked in the Feed or in a preset's results go with each assistant message,

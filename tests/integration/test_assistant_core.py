@@ -1,5 +1,5 @@
 # ruff: noqa: F811 -- shared synthetic authenticated fixture
-"""Requirements: REV-79; assistant 1, 5, 6, 7, 8 and 9.
+"""Requirements: REV-79, REV-81; assistant 1, 5, 6, 7, 8 and 9.
 
 The Keep assistant's core on real PostgreSQL through the Product API: chats, turns
 with a scripted model (no network), proposals and approval of the alert operations.
@@ -55,6 +55,8 @@ class ScriptedModel:
             {"system": system, "messages": list(messages), "tools": [t["name"] for t in tools]}
         )
         reply = self.script.pop(0) if self.script else say("Done.")
+        if callable(reply):  # something happens while the model thinks, then its reply
+            reply = reply()
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -356,7 +358,8 @@ def bulk(keep, expected, kind, value):
 
 
 def test_selected_alerts_are_assigned_after_approval(keep):
-    """Requirements: REV-80; assistant 2, 4, 5 and 6; verification Keep assistant 19."""
+    """Requirements: REV-80; assistant 2, 4, 5 and 6; verification Keep assistant 19.
+    REV-81: the card Prepare again stores replaces the one it was built from."""
     *selected, other = keep.alerts(4)
     before = revisions(keep, selected)
     _, stream = select(
@@ -381,12 +384,15 @@ def test_selected_alerts_are_assigned_after_approval(keep):
     # Prepare again reads the stored IDs, not the selection of that moment.
     again = keep.post(f"/proposals/{proposal['id']}/prepare-again").json()["data"]["proposal"]
     assert [item["target"]["id"] for item in again["items"]] == selected
+    refused = keep.approve(proposal["id"])  # replaced by the card prepared again
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "proposal_not_pending"
+    assert revisions(keep, selected) == before
 
-    result = keep.approve(proposal["id"]).json()["data"]
+    result = keep.approve(again["id"]).json()["data"]
     assert [item["result"] for item in result["items"]] == [{"outcome": "applied"}] * 3
     for alert in selected:
         assert keep.alert(alert)["data"]["assignee_id"] == keep.me
-        assert sum(marked(entry, proposal["id"]) for entry in keep.history(alert)) == 1
+        assert sum(marked(entry, again["id"]) for entry in keep.history(alert)) == 1
     assert keep.alert(other)["data"].get("assignee_id") is None
 
 
@@ -945,8 +951,301 @@ def test_cancelled_or_expired_proposals_cannot_be_approved(keep):
         assert keep.alert(alert)["data"]["status"] == "firing"
 
 
+# REV-81: a new message cancels the waiting change -------------------------------------
+
+
+def resolve(alert_ids, text="Here is the change."):
+    return call("propose_alert_resolve", alert_ids=alert_ids), say(text)
+
+
+def test_new_message_cancels_the_waiting_change(keep):
+    """Requirements: REV-81; assistant 5 (`turn` event, Proposal) and 6; verification Keep
+    assistant 25."""
+    alerts = keep.alerts(2)
+    chat_id, first = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
+    command_id = str(uuid4())
+    answer, stream = keep.send(
+        chat_id, "make it the other alert", *resolve(alerts[1:]), command_id=command_id
+    )
+    assert answer.status_code == 200 and "error" not in stream, stream
+    assert stream["turn"]["cancelled_proposal_ids"] == [first["id"]]
+    second = stream["proposal"]["proposal"]
+    assert second["state"] == "pending" and "cancelled_by" not in second
+    stored = keep.stored_proposal(first["id"])
+    assert stored["state"] == "cancelled" and stored["decided_at"] is not None
+    assert stored["items"]["cancelled_by"] == "message"
+    listed = keep.client.get(f"{keep.base()}/chats").json()["data"]
+    assert next(c for c in listed if c["id"] == chat_id)["pending_proposals"] == 1
+
+    # A retry of the same message replays its turn and cancels nothing more.
+    again, replay = keep.send(chat_id, "make it the other alert", command_id=command_id)
+    assert again.status_code == 200 and replay["turn"] == stream["turn"]
+    assert keep.stored_proposal(second["id"])["state"] == "pending"
+
+    refused = keep.approve(first["id"])
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "proposal_not_pending"
+    assert keep.alert(alerts[0])["data"]["status"] == "firing"  # nothing changed
+    assert keep.approve(second["id"]).json()["data"]["state"] == "applied"
+    assert keep.alert(alerts[1])["data"]["status"] == "resolved"
+
+    detail = keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]
+    cards = {card["id"]: card for card in detail["proposals"]}
+    assert cards[first["id"]]["state"] == "cancelled"
+    assert cards[first["id"]]["cancelled_by"] == "message"
+    assert "cancelled_by" not in cards[second["id"]]
+    listed = keep.client.get(f"{keep.base()}/chats").json()["data"]
+    assert next(c for c in listed if c["id"] == chat_id)["pending_proposals"] == 0
+
+    # The Cancel button cancels without a reason.
+    _, third = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
+    button = keep.post(f"/proposals/{third['id']}/cancel").json()["data"]
+    assert button["state"] == "cancelled" and "cancelled_by" not in button
+
+
+def test_a_new_message_leaves_approving_expired_and_other_chats_cards(keep, monkeypatch):
+    """Requirements: REV-81; assistant 6 (only pending, unexpired cards of the chat);
+    verification Keep assistant 25."""
+    alerts = keep.alerts(4)
+    chat_id, approving = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
+    real = approval.run_item
+
+    def interrupted(request, ctx, item):
+        raise AppError("database_unavailable", "Interrupted.", 503)
+
+    monkeypatch.setattr(approval, "run_item", interrupted)
+    assert keep.approve(approving["id"]).status_code == 503
+    monkeypatch.setattr(approval, "run_item", real)
+    assert keep.stored_proposal(approving["id"])["state"] == "approving"
+    _, stream = keep.send(chat_id, "and the next one", *resolve(alerts[1:2]))
+    assert "cancelled_proposal_ids" not in stream["turn"]  # approving is not waiting
+    expired = stream["proposal"]["proposal"]
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "UPDATE assistant_proposals SET created_at=created_at-interval '61 minutes',"
+            "expires_at=expires_at-interval '61 minutes' WHERE id=%s",
+            (expired["id"],),
+        )
+    _, elsewhere = keep.propose("propose_alert_resolve", alert_ids=alerts[2:3])
+
+    _, stream = keep.send(chat_id, "thanks", say("You're welcome."))
+    assert "error" not in stream and "cancelled_proposal_ids" not in stream["turn"]
+    assert keep.stored_proposal(approving["id"])["state"] == "approving"
+    assert keep.stored_proposal(expired["id"])["state"] == "pending"  # reads expired
+    detail = keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]
+    states = {card["id"]: card["state"] for card in detail["proposals"]}
+    assert states[expired["id"]] == "expired"
+    assert keep.stored_proposal(elsewhere["id"])["state"] == "pending"
+    # The interrupted approval still finishes.
+    assert keep.approve(approving["id"]).json()["data"]["state"] == "applied"
+    assert keep.alert(alerts[0])["data"]["status"] == "resolved"
+
+
+def test_card_of_a_turn_that_ends_after_a_later_message_is_born_cancelled(keep):
+    """Requirements: REV-81; assistant 6 (two tabs on two processes); verification Keep
+    assistant 25."""
+    alerts = keep.alerts(1)
+    chat_id = keep.chat()
+
+    def other_tab_writes():
+        # Another process stores a message of this chat while this turn runs.
+        with keep.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT tenant_id,coalesce(max(seq)+1,0) AS seq FROM assistant_messages"
+                " WHERE chat_id=%s GROUP BY tenant_id",
+                (chat_id,),
+            ).fetchone()
+            conn.execute(
+                "INSERT INTO assistant_messages(id,tenant_id,chat_id,seq,role,body,created_at)"
+                " VALUES(%s,%s,%s,%s,'user',%s::jsonb,clock_timestamp())",
+                (
+                    uuid4(),
+                    row["tenant_id"],
+                    chat_id,
+                    row["seq"],
+                    json.dumps({"text": "other tab", "turn": {"state": "done"}}),
+                ),
+            )
+        return call("propose_alert_resolve", alert_ids=alerts)
+
+    answer, stream = keep.send(chat_id, "Resolve it", other_tab_writes, say("Ready."))
+    assert answer.status_code == 200 and "error" not in stream, stream
+    card = stream["proposal"]["proposal"]
+    assert card["state"] == "cancelled" and card["cancelled_by"] == "message"
+    refused = keep.approve(card["id"])
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "proposal_not_pending"
+
+
+def test_change_cancelled_by_a_failed_turn_can_be_prepared_again(keep):
+    """Requirements: REV-81; assistant 6 and 10 (the model is down after the cancel);
+    verification Keep assistant 25."""
+    alerts = keep.alerts(1)
+    chat_id, first = keep.propose("propose_alert_resolve", alert_ids=alerts)
+    answer, stream = keep.send(chat_id, "make it later", ModelUnavailable("down"))
+    assert answer.status_code == 200
+    assert stream["turn"]["cancelled_proposal_ids"] == [first["id"]]
+    assert stream["error"]["code"] == "assistant_model_unavailable"
+    assert keep.stored_proposal(first["id"])["state"] == "cancelled"
+    again = keep.post(f"/proposals/{first['id']}/prepare-again")
+    assert again.status_code == 200, again.text
+    fresh = again.json()["data"]["proposal"]
+    assert fresh["state"] == "pending" and "cancelled_by" not in fresh
+    assert "cancelled_proposal_ids" not in again.json()["data"]  # nothing else waited
+    assert keep.approve(fresh["id"]).json()["data"]["state"] == "applied"
+    assert keep.alert(alerts[0])["data"]["status"] == "resolved"
+
+
+# REV-81: one waiting card per chat ------------------------------------------------------
+
+
+def test_prepare_again_replaces_the_waiting_card(keep):
+    """Requirements: REV-81; assistant 5 (prepare-again answer, Proposal `cancelled_by`)
+    and 6 (one waiting card per chat); verification Keep assistant 27."""
+    alerts = keep.alerts(2)
+    chat_id, first = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
+    _, stream = keep.send(chat_id, "make it the other alert", *resolve(alerts[1:]))
+    second = stream["proposal"]["proposal"]
+    assert second["state"] == "pending"
+    # Prepare it again on the card the message cancelled: the new card replaces the one
+    # that waits.
+    body = {"command_id": str(uuid4())}
+    answer = keep.post(f"/proposals/{first['id']}/prepare-again", **body)
+    assert answer.status_code == 200, answer.text
+    data = answer.json()["data"]
+    fresh = data["proposal"]
+    assert fresh["state"] == "pending" and "cancelled_by" not in fresh
+    assert data["cancelled_proposal_ids"] == [second["id"]]
+    stored = keep.stored_proposal(second["id"])
+    assert stored["state"] == "cancelled" and stored["decided_at"] is not None
+    assert stored["items"]["cancelled_by"] == "newer_change"
+    # A retry replays the receipt and replaces nothing more.
+    assert keep.post(f"/proposals/{first['id']}/prepare-again", **body).json() == answer.json()
+    assert keep.stored_proposal(fresh["id"])["state"] == "pending"
+
+    detail = keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]
+    cards = {card["id"]: card for card in detail["proposals"]}
+    assert len(cards) == 3
+    assert cards[first["id"]]["cancelled_by"] == "message"
+    assert cards[second["id"]]["state"] == "cancelled"
+    assert cards[second["id"]]["cancelled_by"] == "newer_change"
+    assert [card["id"] for card in cards.values() if card["state"] == "pending"] == [fresh["id"]]
+    listed = keep.client.get(f"{keep.base()}/chats").json()["data"]
+    assert next(c for c in listed if c["id"] == chat_id)["pending_proposals"] == 1
+
+    refused = keep.approve(second["id"])
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "proposal_not_pending"
+    assert keep.alert(alerts[1])["data"]["status"] == "firing"  # nothing changed
+    assert keep.approve(fresh["id"]).json()["data"]["state"] == "applied"
+    assert keep.alert(alerts[0])["data"]["status"] == "resolved"
+    # The model reads the replaced card apart from the one the message cancelled.
+    keep.send(chat_id, "thanks", say("You're welcome."))
+    history = json.dumps(keep.model.calls[-1]["messages"])
+    assert "(replaced by a newer change)" in history
+    assert "(cancelled when the user wrote again)" in history
+
+
+def test_turn_card_replaces_a_card_prepared_again_while_it_ran(keep):
+    """Requirements: REV-81; assistant 5 (`proposal` event `cancelled_proposal_ids`, a
+    retried message replays the same stream) and 6 (one waiting card per chat);
+    verification Keep assistant 27."""
+    alerts = keep.alerts(2)
+    chat_id, first = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
+    prepared = str(uuid4())
+
+    def prepared_again_meanwhile():
+        # Prepare it again, pressed while this turn runs, stores a waiting card.
+        with keep.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO assistant_proposals(id,tenant_id,chat_id,message_id,principal_id,"
+                "state,title,items,created_at,expires_at) SELECT %s,tenant_id,chat_id,"
+                "message_id,principal_id,'pending',title,items-'cancelled_by',"
+                "clock_timestamp(),clock_timestamp()+interval '60 minutes'"
+                " FROM assistant_proposals WHERE id=%s",
+                (prepared, first["id"]),
+            )
+        return call("propose_alert_resolve", alert_ids=alerts[1:])
+
+    command_id = str(uuid4())
+    answer, stream = keep.send(
+        chat_id,
+        "make it the other alert",
+        prepared_again_meanwhile,
+        say("Ready."),
+        command_id=command_id,
+    )
+    assert answer.status_code == 200 and "error" not in stream, stream
+    assert stream["turn"]["cancelled_proposal_ids"] == [first["id"]]
+    card = stream["proposal"]["proposal"]
+    assert card["state"] == "pending" and "cancelled_by" not in card
+    assert stream["proposal"]["cancelled_proposal_ids"] == [prepared]
+    stored = keep.stored_proposal(prepared)
+    assert stored["state"] == "cancelled" and stored["items"]["cancelled_by"] == "newer_change"
+
+    # A retry replays the whole stream, the replaced IDs included, and replaces nothing.
+    again, replay = keep.send(chat_id, "make it the other alert", command_id=command_id)
+    assert again.status_code == 200 and replay == stream
+    assert keep.stored_proposal(card["id"])["state"] == "pending"
+    refused = keep.approve(prepared)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "proposal_not_pending"
+    assert keep.approve(card["id"]).json()["data"]["state"] == "applied"
+    assert keep.alert(alerts[1])["data"]["status"] == "resolved"
+
+
+def test_a_newer_change_leaves_approving_expired_and_other_chats_cards(keep, monkeypatch):
+    """Requirements: REV-81; assistant 6 (only pending, unexpired cards of the chat) and 7
+    (Undo starts `approving` and replaces nothing); verification Keep assistant 27."""
+    alerts = keep.alerts(4)
+    chat_id, approving = keep.propose(
+        "propose_alert_assign", alert_ids=alerts[:1], assignee_id=keep.me
+    )
+    real = approval.run_item
+
+    def interrupted(request, ctx, item):
+        raise AppError("database_unavailable", "Interrupted.", 503)
+
+    monkeypatch.setattr(approval, "run_item", interrupted)
+    assert keep.approve(approving["id"]).status_code == 503
+    monkeypatch.setattr(approval, "run_item", real)
+    _, stream = keep.send(chat_id, "and the next one", *resolve(alerts[1:2]))
+    expired = stream["proposal"]["proposal"]
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "UPDATE assistant_proposals SET created_at=created_at-interval '61 minutes',"
+            "expires_at=expires_at-interval '61 minutes' WHERE id=%s",
+            (expired["id"],),
+        )
+    _, elsewhere = keep.propose("propose_alert_resolve", alert_ids=alerts[2:3])
+
+    def untouched():
+        assert keep.stored_proposal(approving["id"])["state"] == "approving"
+        assert keep.stored_proposal(expired["id"])["state"] == "pending"  # reads expired
+        assert keep.stored_proposal(elsewhere["id"])["state"] == "pending"
+
+    # Prepare it again on the expired card: nothing else in the chat waits.
+    answer = keep.post(f"/proposals/{expired['id']}/prepare-again")
+    assert answer.status_code == 200, answer.text
+    fresh = answer.json()["data"]["proposal"]
+    assert fresh["state"] == "pending"
+    assert "cancelled_proposal_ids" not in answer.json()["data"]
+    untouched()
+    # A turn's card: the message cancels the waiting card; the card replaces nothing more.
+    _, stream = keep.send(chat_id, "and the last one", *resolve(alerts[3:]))
+    assert stream["turn"]["cancelled_proposal_ids"] == [fresh["id"]]
+    assert "cancelled_proposal_ids" not in stream["proposal"]
+    latest = stream["proposal"]["proposal"]
+    untouched()
+    # Undo stores its change `approving`: the waiting card stays.
+    assert keep.approve(approving["id"]).json()["data"]["state"] == "applied"
+    undo = keep.post(f"/proposals/{approving['id']}/undo")
+    assert undo.status_code == 200, undo.text
+    assert undo.json()["data"]["proposal"]["state"] == "approving"
+    assert "cancelled_proposal_ids" not in undo.json()["data"]
+    assert keep.stored_proposal(latest["id"])["state"] == "pending"
+    assert keep.approve(undo.json()["data"]["proposal"]["id"]).json()["data"]["state"] == "applied"
+
+
 def test_prepare_again_uses_current_state(keep):
-    """Requirements: REV-79; assistant 6 (A12)."""
+    """Requirements: REV-79; assistant 6 (A12). REV-81: the new card replaces the waiting
+    card it was built from (one waiting card per chat)."""
     alerts = keep.alerts(3)
     chat_id, proposal = keep.propose("propose_alert_assign", alert_ids=alerts, assignee_id=keep.me)
     keep.command(alerts[0], "set_assignee", keep.me)
@@ -958,7 +1257,9 @@ def test_prepare_again_uses_current_state(keep):
     assert fresh["id"] != proposal["id"] and fresh["state"] == "pending"
     assert [item["target"]["id"] for item in fresh["items"]] == alerts[1:]
     assert fresh["footnote"] == "1 alert already assigned that way was left out."
-    assert keep.stored_proposal(proposal["id"])["state"] == "pending"
+    assert again["cancelled_proposal_ids"] == [proposal["id"]]
+    stored = keep.stored_proposal(proposal["id"])
+    assert stored["state"] == "cancelled" and stored["items"]["cancelled_by"] == "newer_change"
 
 
 def test_undo_runs_the_inverse_without_approval_and_creates_offer_none(keep):
