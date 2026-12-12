@@ -50,6 +50,33 @@ frontend #52 and #53).
   - Nothing was approved; both test chats and their waiting cards stay (cards expire after
     60 minutes). The Feed's search answered 503 `cel_unavailable` (the 1 s compiler
     deadline) while another session ran browser tests, and recovered when they ended.
+- Later the same day, before merging, the user found that Prepare it again still left two
+  cards waiting. The user's rule: a chat has one card waiting, so storing a new waiting card
+  (Prepare it again, or a turn's reply) replaces the chat's other waiting cards, the one it
+  was built from included. The reason becomes `cancelled_by` (`message` or `newer_change`;
+  `cancelled_by_message: true` above reads as `message`). Commits design `0c58071`, api
+  `72be8b0` and frontend `c8ed685`; this repository's pins move to them once they are
+  pushed. Executed on 2026-12-12 in the main checkouts:
+  - keep-api assistant unit tests: 138 passed; ruff clean.
+  - The four assistant integration files on a throwaway PostgreSQL 18: 72 passed. Against
+    api `b963ee7` the three new replacement tests and REV-79's
+    `test_prepare_again_uses_current_state` fail; the fourth new test checks what must not
+    change (approving, expired and other chats' cards, Undo). REV-80's
+    `test_selected_alerts_are_assigned_after_approval` approved the card it had prepared
+    again from; it now approves the new card and checks that the old one answers 409.
+  - Mocked browser tests on the stack's `next dev` on 3443, as above: 64 passed. The three
+    new or extended cases and the reopened-chat case fail with the panel files of
+    `553eda9`.
+  - Independent review: no defects. Smoke S1–S4 on GitHub: passed (runs f32351fe and
+    35596686, `stack_includes_change: yes` for keep-api, keep-frontend and this repository).
+  - Real model (Haiku 5.5, the stack's Product API restarted on this branch): rule "REV-81
+    replace check" within 10 minutes, then "20 minutes instead of 10", then Prepare it
+    again on the cancelled 10-minute card → a new 10-minute card with Approve, and the
+    20-minute card became "Replaced by a newer change · nothing changed." with Prepare it
+    again: one Approve in the chat. The chat read back `cancelled`/`message`,
+    `cancelled`/`newer_change` and one `pending` card; approving the replaced card through
+    the API answered 409 `proposal_not_pending`; no rule was created. Reopened from history
+    it looked the same. Nothing was approved; the waiting card expires after 60 minutes.
 
 ## 2026-12-10 Assistant: the selected alerts (REV-80)
 
