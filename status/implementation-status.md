@@ -1,5 +1,33 @@
 # Implementation status
 
+## 2026-12-12 Assistant: Up and Down recall sent messages in the composer (REV-79)
+
+The user asked that the assistant's message box use the keyboard arrows to walk the
+chat's prompt history, as in the Claude UI. Up recalls the messages the user sent in the
+open chat, newest first, and Down walks back to the draft being typed. The caret moves
+first: a key recalls only at the start (Up) or end (Down) of the box, or on a recalled
+message left unedited, so a long or multi-line draft is crossed before anything is
+recalled. A recalled message is sent, edited or not, as a new message; a new chat has
+no history and nothing goes to local storage. Merged as frontend #60 `dd8cb8d` and
+design #58 `00287ae` (spec section 2, verification item 28, a later user decision under
+REV-79, so no new REV); this repository pins those merge commits. Nothing else lies
+between the previous pins and these.
+
+- Mocked browser tests, 2026-12-12, against the local stack's `next dev` on 3443, which
+  serves the keep-frontend checkout that held the change, temporary config, one worker,
+  Chrome:
+  - The new test "Up and Down recall the messages sent in the chat" fails on frontend
+    main `1303c26` (the second Up leaves the typed draft in the box) and passes with the
+    change.
+  - `assistant-panel`, `assistant-history`, `assistant-results` and
+    `assistant-selection`: 69 passed.
+- keep-frontend type check and Prettier: clean. Design `check_docs.py`: passed. CI
+  `verify` passed on both pull requests.
+- Smoke S1–S4 on GitHub: passed (run 0c80c5ea), `stack_includes_change: yes` for
+  keep-frontend.
+- Not run: the full frontend browser suite, and the arrows on real chats in the local
+  stack (sign-in needed).
+
 ## 2026-12-12 Assistant: rows show the approved values at once (REV-80)
 
 The assistant applies an approved change one alert at a time, and search trails each
