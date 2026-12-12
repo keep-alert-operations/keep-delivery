@@ -1,5 +1,40 @@
 # Implementation status
 
+## 2026-12-12 Assistant: rows show the approved values at once (REV-80)
+
+The assistant applies an approved change one alert at a time, and search trails each
+commit by about a second, so the alert list still showed the last alerts with their old
+values after the card said applied. The user's decision: rows show the approved values at
+once. In the Feed, preset results and their groups, a row that search returns at an older
+revision than the approve answer gave shows the status and owner its applied item set;
+an approval also counts as the user's own command, so the live refresh after it waits
+250 ms. Matching, order, counts and dashboard panels still follow search. Merged as
+frontend #59 `1303c26` and design #57 `264bb1b` (spec section 6, a later decision under
+REV-80); this repository pins those merge commits. The pins also bring in frontend #57
+(reply choice list) and #58 and design #56 (a cancelled card keeps its preview), merged
+earlier the same day; this entry does not hold their evidence.
+
+- Mocked browser tests, 2026-12-12, against the local stack's `next dev` on 3443 with the
+  change applied temporarily to its keep-frontend checkout (tree equal to frontend main
+  `7ab5682`; removed afterwards), temporary config, one worker, Chrome:
+  - The four new tests fail without the change (rows stay Firing and Unassigned; the Feed
+    reads 5 times where 6 are expected) and pass with it.
+  - `assistant-selection` and `assistant-results`: 46 passed. `assistant-panel`,
+    `assistant-history`, `live-coalescer`, `live-stream` and `live-workspace-recovery`: 47
+    passed before the new refresh test was added; that test and the existing
+    own-command refresh test then passed.
+- keep-frontend type check and Prettier: clean. Design `check_docs.py`: passed. CI
+  `verify` passed on both pull requests.
+- Real model, 2026-12-12, on the local stack with Claude Haiku 5.5 (as Local
+  Administrator in Global, Firing quick view): "Resolve them" on 6 selected local demo
+  alerts, then Approve. The last 2 rows showed Resolved in the same render as the applied
+  card, 160 ms after the approve answer, while search stood at 481 of 483 and still
+  returned them as firing; search caught up about 3 s later and they left the view. Undo
+  put all 6 back to firing with no owner (their history keeps both changes).
+- Smoke S1–S4 on GitHub: passed (run a14bed8c, and run 305d1f14 on the final content),
+  `stack_includes_change: yes` for keep-frontend.
+- Not run: the full frontend browser suite.
+
 ## 2026-12-11 Assistant: a new message cancels the waiting change (REV-81)
 
 When the user writes again in an assistant chat, keep-api cancels the chat's change cards
