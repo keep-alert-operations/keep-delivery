@@ -54,9 +54,9 @@ frontend #52 and #53).
   cards waiting. The user's rule: a chat has one card waiting, so storing a new waiting card
   (Prepare it again, or a turn's reply) replaces the chat's other waiting cards, the one it
   was built from included. The reason becomes `cancelled_by` (`message` or `newer_change`;
-  `cancelled_by_message: true` above reads as `message`). Commits design `0c58071`, api
-  `72be8b0` and frontend `c8ed685`; this repository's pins move to them once they are
-  pushed. Executed on 2026-12-12 in the main checkouts:
+  `cancelled_by_message: true` above reads as `message`). This repository now pins those
+  branch heads: design `0c58071`, api `72be8b0` and frontend `c8ed685` (the lock changes
+  only the keep-api revision). Executed on 2026-12-12 in the main checkouts:
   - keep-api assistant unit tests: 138 passed; ruff clean.
   - The four assistant integration files on a throwaway PostgreSQL 18: 72 passed. Against
     api `b963ee7` the three new replacement tests and REV-79's
