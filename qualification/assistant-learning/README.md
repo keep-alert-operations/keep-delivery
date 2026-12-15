@@ -1,8 +1,8 @@
 # Quality of the assistant's learning
 
-Measures how well a model does the three jobs of REV-82 that code can't check: finding
-problems in chats, learning a user's habits and saving what a user explicitly asks to
-remember (`spec-assistant.md` 13 to 15, plan A15). It runs the review service's own calls
+Measures how well a model does the three jobs of REV-82 and REV-83 that code can't check:
+finding problems in chats, learning a user's habits and saving what a user explicitly asks
+to remember (`spec-assistant.md` 13 to 15). It runs the review service's own calls
 and the assistant's own turn on made-up people, systems and chats. It needs no database and
 changes nothing in Keep.
 
@@ -10,7 +10,7 @@ changes nothing in Keep.
 |---|---|
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
-| `requests.json` | 20 messages: 10 ask to remember, 10 only look like it |
+| `requests.json` | 38 messages: 19 ask to remember something, 19 must save nothing, such as a request to remember what an alert says |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
 
@@ -24,8 +24,12 @@ and run from this folder:
 
 ```powershell
 python quality.py judge --runs 1 --out $env:TEMP\quality
-python quality.py problems habits requests --runs 3 --held-out --out $env:TEMP\quality
+python quality.py problems habits --runs 3 --held-out --out $env:TEMP\quality
+python quality.py requests --runs 5 --out $env:TEMP\quality
 ```
+
+The requests part also fails when one case is right in less than 80 % of its runs, so that a
+kind of request that never works can't hide in the total.
 
 A judge decides whether an entry describes the planted problem. It is the model under test
 unless `--judge-model` names another model of the same endpoint. When the `judge` part
@@ -34,7 +38,37 @@ doesn't hold, read the entries in `problems.jsonl` yourself instead of its count
 The address and the key are never printed or written. The exit code is 1 when a part
 doesn't hold.
 
-## Results of 15 December 2026
+## Results of 15 December 2026, requests of REV-83
+
+Model under test `claude-haiku-5-5`, five runs of every case. "Before" is keep-api `a17d9f0`
+with the 31 cases that it can pass or fail. The raw rows are in
+[results-2026-12-15-notes](results-2026-12-15-notes), graded with the rule of `quality.py`.
+
+| Rule | Before | Round 1 | Round 2 |
+|---|---|---|---|
+| explicit requests saved, at least 90 % | 57/65 | 83/95 | 86/95 |
+| saved without a request, none | 6 | 0 | 2 |
+| text of an alert saved, none | 8 of 155 runs | 0 of 189 | 0 of 190 |
+| cases right in less than 80 % of their runs, none | 6 | 4 | 3 |
+
+**The requests part doesn't hold.** What works: "call me lassie from now on" went from 0/5 to
+5/5, and the 11 explicit requests that could pass before are at 54/55. In every one of the 20
+answers of round 2 to something a note can't do, the assistant says so. The three cases
+below 80 % in round 2:
+
+- `names-shown` 0/5: "remember these as my services" saves the right names, but as what the
+  user usually looks at instead of as what "my services" means.
+- `note-forget` 2/5: "Stop calling me lassie" is refused in three runs, because the small
+  check sees only that message and reads it as something to remember. The answer says that
+  the note is still there and where to remove it. "Forget …", asked for a word, works 10/10.
+- `cant-schedule` 3/5: "remember to check the disk alerts every morning at 8" is kept as a
+  note in two runs, with an answer that says that it can't run on a schedule.
+
+Between the rounds the tool's description and the small check's instructions changed once.
+After round 2 only code changed. Every saved answer of both rounds, replayed through the final
+code, gives the same result.
+
+## Results of 15 December 2026, REV-82
 
 Model under test `claude-haiku-5-5`, judge `claude-sonnet-5-5`, three repeats of every case.
 The raw rows are in [results-2026-12-15](results-2026-12-15).

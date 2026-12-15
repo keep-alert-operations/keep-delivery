@@ -260,6 +260,23 @@ def note(keep, text, chat=None, **more):
     return tell(keep, chat, text, what="note", note=text, **more)
 
 
+def kept_in_another_chat(keep, text):
+    """The last reply of a turn; another chat keeps a note while it is written."""
+
+    def reply():
+        with keep.db.transaction(keep.tenant) as conn:
+            conn.execute("SET LOCAL ROLE keep_api")
+            conn.execute(
+                "INSERT INTO assistant_memory(id,tenant_id,principal_id,area,key,value,source,"
+                "last_used_at,created_at,updated_at)"
+                " VALUES(%s,%s,%s,'notes','other',%s,'told',now(),now(),now())",
+                (uuid4(), keep.tenant, keep.me, json.dumps({"note": text})),
+            )
+        return say("Saved.")
+
+    return reply
+
+
 def notes_in_prompt(keep):
     """The notes the last model call was given."""
     system = keep.model.calls[-1]["system"]
@@ -284,10 +301,69 @@ def test_a_note_is_kept_listed_and_read_in_every_later_chat(known):
     # Other words for the same thing change the note, and its Undo brings the old ones back.
     _, second_id, second = note(known, "Call me Max instead", replaces=LASSIE)
     assert second["action"] == "changed"
+    assert second["name"] + second["text"] == f"“Call me Max instead” instead of “{LASSIE}”"
     assert names(known)[1:] == ["“Call me Max instead”"]
     assert undo(known, first_id, first).status_code == 409
     assert undo(known, second_id, second).status_code == 200
     assert names(known)[1:] == [f"“{LASSIE}”"]
+
+
+def test_the_same_note_is_kept_once_also_after_undo_and_from_two_chats(known):
+    """Requirements: REV-83; assistant 13; plan behavior 4."""
+    chat, _, _ = note(known, LASSIE)
+    request = "Stop calling me lassie"
+    _, stream = known.send(
+        chat,
+        request,
+        calls(("forget", {"request": request, "what": "note", "note": LASSIE})),
+        verdict(forget=True),
+        say("Done."),
+    )
+    forgotten = receipt(stream)
+
+    meanwhile = kept_in_another_chat(known, "Call me lassie  from now on")
+    script = remember(LASSIE, what="note", note=LASSIE), verdict(remember=True), meanwhile
+    _, stream = known.send(chat, LASSIE, *script)
+    _, late = receipt(stream)
+    assert late["action"] == "not_saved" and "already" in late["text"]
+    assert len(items(known)) == 1
+    # Undo of the old Forget would bring a second one.
+    refused = undo(known, *forgotten)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "memory_changed"
+    assert len(items(known)) == 1
+
+
+def test_a_note_keeps_the_date_it_was_said(known):
+    """Requirements: REV-83; assistant 13; plan behavior 3. "Until Friday" needs it."""
+    text = "I am on call until Friday"
+
+    def said_on():
+        known.ask("What is firing?", say("Nothing."))
+        system = known.model.calls[-1]["system"]
+        return json.loads(system.split("\n")[-1])["what_they_asked_you_to_remember"][0]["said_on"]
+
+    chat, _, _ = note(known, text)
+    today = said_on()
+    with known.db.transaction() as conn:
+        conn.execute(
+            "UPDATE assistant_memory SET updated_at=updated_at-interval '9 days'"
+            " WHERE principal_id=%s",
+            (known.me,),
+        )
+    earlier = said_on()
+    assert earlier < today
+    request = "Forget that I am on call"
+    _, stream = known.send(
+        chat,
+        request,
+        calls(("forget", {"request": request, "what": "note", "note": text})),
+        verdict(forget=True),
+        say("Done."),
+    )
+    assert undo(known, *receipt(stream)).status_code == 200
+    assert said_on() == earlier
+    note(known, text, chat)  # said again: one note, with the new date
+    assert said_on() == today and len(items(known)) == 1
 
 
 def test_a_forgotten_note_leaves_none_of_its_words(known):
@@ -328,18 +404,8 @@ def test_at_most_ten_notes_are_kept(known):
     for number in range(9):
         note(known, f"Remember note {number}")
 
-    # Another chat takes the last place while this one is still answering.
-    def taken_meanwhile():
-        with known.db.transaction(known.tenant) as conn:
-            conn.execute("SET LOCAL ROLE keep_api")
-            conn.execute(
-                "INSERT INTO assistant_memory(id,tenant_id,principal_id,area,key,value,source,"
-                "last_used_at,created_at,updated_at)"
-                " VALUES(%s,%s,%s,'notes','other','{\"note\": \"note 9\"}','told',now(),now(),now())",
-                (uuid4(), known.tenant, known.me),
-            )
-        return say("Saved.")
-
+    # Another chat takes the last place.
+    taken_meanwhile = kept_in_another_chat(known, "note 9")
     chat = known.chat()
     fact = {"what": "note", "note": LASSIE}
     _, stream = known.send(
