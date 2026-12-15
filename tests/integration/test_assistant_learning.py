@@ -8,14 +8,19 @@ service with a scripted model (as ``keep_assistant_review``).
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
-from keep.assistant import memory
+from keep.assistant import memory, review
+from keep.assistant.providers import ModelUnavailable
+from keep.worker_health import WorkerHealth
 from test_assistant_core import Keep, as_other_user, browser_settings, grant, keep, say  # noqa: F401
-from test_assistant_core import Reply, ToolCall
+from test_assistant_core import Reply, ScriptedModel, ToolCall
 from test_product import browser  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -145,8 +150,6 @@ def test_the_next_message_uses_what_was_told(known):
 
 def test_a_stopped_or_failed_turn_remembers_nothing(known):
     """Requirements: REV-82; assistant 13."""
-    from keep.assistant.providers import ModelUnavailable
-
     chat = known.chat()
     fact = {"what": "word", "word": "prod", "meaning": "payments-eu"}
     _, stream = known.send(
@@ -254,3 +257,444 @@ def test_no_memory_text_reaches_the_log(known, caplog):
     for record in caplog.records:
         text = json.dumps(record.__dict__, default=str)
         assert "payments-eu" not in text and "“prod”" not in text, record.getMessage()
+
+
+# The review service (A2-A4, A9, A12, A14) -------------------------------------------------
+
+
+class ReviewDatabase:
+    """Every unit runs as ``keep_assistant_review``."""
+
+    def __init__(self, database):
+        self.database = database
+
+    @contextmanager
+    def transaction(self):
+        with self.database.transaction() as conn:
+            conn.execute("SET LOCAL ROLE keep_assistant_review")
+            yield conn
+
+
+class Reviewer:
+    """The review service over a scripted model, one step at a time."""
+
+    def __init__(self, db, events):
+        self.db, self.model, self.events = db, ScriptedModel(), events
+        self.service = review.Service(ReviewDatabase(db), self.model, None)
+
+    def sql(self, query, *args):
+        with self.db.transaction() as conn:
+            cursor = conn.execute(query, args)
+            return cursor.fetchall() if cursor.description else None
+
+    def idle(self, chat, minutes=16):
+        """Move a chat and its messages into the past."""
+        by = timedelta(minutes=minutes)
+        self.sql(
+            "UPDATE assistant_chats SET created_at=created_at-%s,updated_at=updated_at-%s"
+            " WHERE id=%s",
+            by,
+            by,
+            chat,
+        )
+        self.sql(
+            "UPDATE assistant_messages SET created_at=created_at-%s WHERE chat_id=%s", by, chat
+        )
+
+    def retry_now(self):
+        self.sql("UPDATE assistant_chat_reviews SET next_try_at=NULL")
+
+    def claim(self):
+        return asyncio.run(self.service.unit(review.claim))
+
+    def run(self, *script, claimed=None):
+        """Review the next chat: its outcome, or None when none waits."""
+        claimed = claimed or self.claim()
+        if claimed is None:
+            return None
+        self.model.script, self.model.calls = list(script), []
+        self.wait = asyncio.run(self.service.run_one(claimed))
+        assert self.model.script == [], "the review asked less than expected"
+        return self.events[-1][1]["outcome"]
+
+    def asked(self, at=0):
+        """What the model was asked in one call of the last review."""
+        return self.model.calls[at]["messages"][0]["text"]
+
+    def problems(self):
+        return self.sql(
+            """SELECT p.*,(SELECT count(*) FROM assistant_problem_sightings s
+              WHERE s.problem_number=p.number) AS times,(SELECT count(DISTINCT principal_id)
+              FROM assistant_problem_sightings s WHERE s.problem_number=p.number) AS users
+            FROM assistant_problems p ORDER BY number"""
+        )
+
+    def review_row(self, chat):
+        (row,) = self.sql("SELECT * FROM assistant_chat_reviews WHERE chat_id=%s", chat)
+        return row
+
+
+@pytest.fixture
+def reviewer(known, monkeypatch):
+    events = []
+    for module in (review, memory):
+        monkeypatch.setattr(
+            module, "log_event", lambda log, name, **more: events.append((name, more))
+        )
+    with known.db.transaction() as conn:
+        conn.execute(
+            "TRUNCATE assistant_chats,assistant_chat_reviews,assistant_problems,"
+            "assistant_problem_sightings,assistant_problem_changes,assistant_memory CASCADE"
+        )
+        conn.execute(
+            "UPDATE assistant_review_control SET heartbeat_at=NULL,last_review_at=NULL,"
+            "last_success_at=NULL,failing_since=NULL,waiting_chats=0,oldest_waiting_at=NULL,"
+            "first_started_at=clock_timestamp()-interval '40 days'"
+        )
+    return Reviewer(known.db, events)
+
+
+def report(*problems):
+    return calls(("report_problems", {"problems": list(problems)}))
+
+
+def learn(*habits):
+    return calls(("report_habits", {"habits": list(habits)}))
+
+
+NEW = {
+    "messages": ["M1"],
+    "type": "misunderstood",
+    "wrong": "Asked about last night, it answered with the last 24 hours.",
+    "needs_fixing": "Last night should mean the evening and night before.",
+    "example": "Asked at 09:00 what fired last night. It searched from 09:00 the day before.",
+}
+
+
+def finished(keep, reviewer, text="What fired last night?", answer="Nothing.", minutes=16):
+    """A chat of one question that has been idle."""
+    chat, _ = keep.ask(text, say(answer))
+    reviewer.idle(chat, minutes)
+    return chat
+
+
+def test_a_chat_is_reviewed_once_after_it_ended(known, reviewer):
+    """Requirements: REV-82; assistant 14; plan A2."""
+    chat, _ = known.ask("What fired last night?", say("Two alerts fired."))
+    assert reviewer.run() is None
+    reviewer.idle(chat, 14)
+    assert reviewer.run() is None
+    reviewer.idle(chat, 2)
+    assert reviewer.run(report()) == "reviewed"
+    assert "What fired last night?" in reviewer.asked() and "Two alerts" in reviewer.asked()
+    assert reviewer.run() is None
+
+    # Continued: the new message alone is new, the reviewed ones explain it.
+    known.send(chat, "And this week?", say("Nine."))
+    assert reviewer.run() is None
+    reviewer.idle(chat)
+    assert reviewer.run(report(NEW)) == "reviewed"
+    assert "[M1 context" in reviewer.asked() and "[M2 new" in reviewer.asked()
+    assert reviewer.problems() == []  # M1 was reviewed before
+    assert reviewer.run() is None
+
+
+def test_a_chat_waits_while_a_card_waits(known, reviewer):
+    """Requirements: REV-82; assistant 14; plan A2."""
+    (alert,) = known.alerts(1)
+    chat, proposal = known.propose("propose_alert_resolve", alert_ids=[alert])
+    reviewer.idle(chat)
+    assert reviewer.run() is None
+    assert known.post(f"/proposals/{proposal['id']}/cancel").status_code == 200
+    reviewer.idle(chat)
+    assert reviewer.run(report()) == "reviewed"
+    assert "Change card:" in reviewer.asked() and "cancelled" in reviewer.asked()
+
+
+def test_old_messages_never_reach_the_model(known, reviewer):
+    """Requirements: REV-82; assistant 14 (user decision); plan A2."""
+    before, _ = known.ask("An early question", say("Early answer."))
+    mixed, _ = known.ask("An early question", say("Early answer."))
+    stale = finished(known, reviewer, "A question of last month", minutes=31 * 24 * 60)
+    # The service starts for the first time now; a later start changes nothing.
+    reviewer.sql("UPDATE assistant_review_control SET first_started_at=NULL")
+    asyncio.run(reviewer.service.unit(review.start))
+    (first,) = reviewer.sql("SELECT first_started_at AS at FROM assistant_review_control")
+    asyncio.run(reviewer.service.unit(review.start))
+    assert reviewer.sql("SELECT first_started_at AS at FROM assistant_review_control") == [first]
+    known.send(mixed, "A new question", say("New answer."))
+    for chat in (before, mixed):
+        reviewer.idle(chat)
+    reviewer.sql(
+        "UPDATE assistant_review_control SET first_started_at=first_started_at-interval '16 min'"
+    )
+    other = finished(known, reviewer, "Another question")
+    assert reviewer.run(report(), learn()) == "reviewed"
+    assert "A new question" in reviewer.asked() and "arly" not in reviewer.asked()
+    assert reviewer.run(report(), learn()) == "reviewed"
+    assert "Another question" in reviewer.asked()
+    habits = reviewer.asked(1)
+    assert "A new question" in habits and "Another question" in habits
+    assert "An early" not in habits and "last month" not in habits
+    assert reviewer.run() is None
+    assert {row["chat_id"] for row in reviewer.sql("SELECT * FROM assistant_chat_reviews")} == {
+        UUID(mixed),
+        UUID(other),
+    }, (before, stale)
+
+
+def test_a_problem_seen_again_is_counted_on_the_same_entry(known, reviewer):
+    """Requirements: REV-82; assistant 15; plan A3."""
+    first = finished(known, reviewer)
+    assert reviewer.run(report(NEW)) == "reviewed"
+    (entry,) = reviewer.problems()
+    number = entry["number"]
+    assert (entry["times"], entry["users"], entry["state"]) == (1, 1, "open")
+    assert reviewer.events[-2] == (
+        "assistant_problem",
+        {"problem_number": number, "outcome": "new", "reason": "misunderstood"},
+    )
+    again = {"messages": ["M1"], "known": number}
+    with as_other_user(known):
+        finished(known, reviewer)
+        assert reviewer.run(report(again)) == "reviewed"
+        assert f"#{number} (open, misunderstood)" in reviewer.asked()
+        finished(known, reviewer)
+        assert reviewer.run(report(again), learn()) == "reviewed"
+    # The same review once more, as after a crash, adds nothing.
+    reviewer.sql("UPDATE assistant_chat_reviews SET reviewed_seq=-1 WHERE chat_id=%s", first)
+    assert reviewer.run(report(again)) == "reviewed"
+    assert reviewer.events[-1][1]["problems"] == 1
+    (entry,) = reviewer.problems()
+    assert (entry["times"], entry["users"], entry["revision"]) == (3, 2, 1)
+
+
+def test_two_copies_store_one_problem(known, reviewer):
+    """Requirements: REV-82; assistant 14; plan A3."""
+    chat = finished(known, reviewer)
+    slow = reviewer.claim()
+    assert reviewer.claim() is None
+    reviewer.sql("UPDATE assistant_chat_reviews SET lease_until=clock_timestamp()")
+    second = reviewer.claim()
+    assert second.chat_id == slow.chat_id == chat
+    assert reviewer.run(report(NEW), claimed=second) == "reviewed"
+    assert reviewer.run(report(NEW), claimed=slow) == "lost"
+    assert [row["times"] for row in reviewer.problems()] == [1]
+    # A renewed lease keeps the chat during a long call.
+    finished(known, reviewer)
+    held = reviewer.claim()
+    reviewer.sql(
+        "UPDATE assistant_chat_reviews SET lease_until=clock_timestamp()+interval '1 second'"
+        " WHERE claimed_by IS NOT NULL"
+    )
+    asyncio.run(reviewer.service.unit(review.signs, held))
+    assert reviewer.review_row(held.chat_id)["lease_until"] > datetime.now(UTC) + timedelta(
+        minutes=9
+    )
+
+
+def mark(reviewer, number, state, minutes_ago):
+    reviewer.sql(
+        "UPDATE assistant_problems SET state=%s,fixed_at=clock_timestamp()-make_interval(mins=>%s)"
+        " WHERE number=%s",
+        state,
+        minutes_ago,
+        number,
+    )
+
+
+@pytest.mark.parametrize("crowd", [0, 151])
+def test_a_fixed_problem_comes_back_only_for_a_later_message(known, reviewer, crowd):
+    """Requirements: REV-82; assistant 15; plan A4."""
+    finished(known, reviewer, minutes=200)
+    other = NEW | {"type": "missing_ability", "wrong": "It can't restart a service."}
+    assert reviewer.run(report(NEW, other)) == "reviewed"
+    fixed, dismissed = (row["number"] for row in reviewer.problems())
+    for _ in range(crowd):
+        reviewer.sql(
+            "INSERT INTO assistant_problems(type,wrong,needs_fixing,example,created_at)"
+            " VALUES('wrong_answer','w','n','e',clock_timestamp())"
+        )
+
+    def seen_again():
+        """The model names the two entries, or finds them only in the second list."""
+        if not crowd:
+            return [report(*({"messages": ["M1"], "known": n} for n in (fixed, dismissed)))]
+        matches = [{"entry": 1, "number": fixed}, {"entry": 2, "number": dismissed}]
+        wrong = NEW | {"type": "wrong_answer"}
+        return [report(wrong, wrong | {"wrong": "x"}), calls(("match_entries", {"matches": matches}))]
+
+    def states():
+        return {
+            row["number"]: (row["state"], row["came_back"], row["times"])
+            for row in reviewer.problems()
+            if row["number"] in (fixed, dismissed)
+        }
+
+    mark(reviewer, dismissed, "dismissed", 100)
+    mark(reviewer, fixed, "fixed", 15)  # the message is a minute older than the fix
+    with as_other_user(known):
+        finished(known, reviewer)
+        assert reviewer.run(*seen_again()) == "reviewed"
+    assert states() == {fixed: ("fixed", 0, 2), dismissed: ("dismissed", 0, 2)}
+    mark(reviewer, fixed, "fixed", 17)
+    with as_other_user(known):
+        finished(known, reviewer)
+        assert reviewer.run(*seen_again()) == "reviewed"
+    assert states() == {fixed: ("open", 1, 3), dismissed: ("dismissed", 0, 3)}
+    assert len(reviewer.problems()) == crowd + 2
+    (change,) = reviewer.sql("SELECT * FROM assistant_problem_changes")
+    assert (change["problem_number"], change["state"], change["principal_id"]) == (
+        fixed,
+        "open",
+        None,
+    )
+    came_back = {"problem_number": fixed, "outcome": "came_back", "reason": "misunderstood"}
+    assert ("assistant_problem", came_back) in reviewer.events
+
+
+PROD = {"what": "word", "word": "prod", "names": ["payments-eu"]}
+
+
+def test_a_habit_needs_two_chats_of_the_user(known, reviewer):
+    """Requirements: REV-82; assistant 14; plan A9."""
+    question = "Alerts in prod, I mean payments-eu"
+    finished(known, reviewer, question, "Zebra is firing in prod.")
+    assert reviewer.run(report()) == "reviewed"  # one chat: no second call
+    assert items(known) == []
+    finished(known, reviewer, "Anything in prod?", "Zebra is still firing.")
+    zebra = {"what": "word", "word": "zebra", "meaning": "a host", "messages": ["C1M1", "C2M1"]}
+    found = learn(PROD | {"messages": ["C1M1", "C2M1"]}, zebra)
+    assert reviewer.run(report(), found) == "reviewed"
+    asked = reviewer.asked(1)
+    assert question in asked and "Zebra" not in asked  # only the user's own words
+    assert names(known) == ["“prod”: payments-eu"]
+    (item,) = items(known)
+    assert item["source"] == "learned"
+    assert ("assistant_memory", {"outcome": "learned", "reason": "words"}) in reviewer.events
+    # And the next message uses it.
+    _, stream = known.ask("What is firing in prod?", say("Nothing."))
+    assert stream["step"]["detail"] == "“prod” means payments-eu"
+
+
+def prod_chats(known, reviewer, count=2):
+    for _ in range(count):
+        finished(known, reviewer, "Alerts in prod, I mean payments-eu")
+
+
+def learned_prod(chats=2):
+    return learn(PROD | {"messages": [f"C{at}M1" for at in range(1, chats + 1)]})
+
+
+def test_told_beats_learned_and_forgotten_is_not_learned_again(known, reviewer):
+    """Requirements: REV-82; assistant 13 and 14; plan A12."""
+    tell(known, what="word", word="prod", meaning="the Madrid site")
+    reviewer.sql("TRUNCATE assistant_chats CASCADE")
+    prod_chats(known, reviewer)
+    reviewer.run(report(), learned_prod())
+    assert names(known) == ["“prod”: the Madrid site"]
+    (item,) = items(known)
+    assert known.post(f"/memory/{item['id']}/forget").status_code == 200
+    reviewer.run(report(), learned_prod())
+    assert items(known) == []
+    with as_other_user(known):
+        assert items(known) == []
+
+
+def test_after_clear_everything_learning_starts_again(known, reviewer):
+    """Requirements: REV-82; assistant 13 and 14; plan A12."""
+    prod_chats(known, reviewer)
+
+    def cleared_meanwhile():
+        assert known.post("/memory/clear").status_code == 200
+        return learned_prod()
+
+    # Cleared while the model was thinking: the habits are dropped, the problem stays.
+    assert reviewer.run(report(NEW), cleared_meanwhile) == "reviewed"
+    assert reviewer.events[-1][1]["learned"] == 0 and len(reviewer.problems()) == 1
+    assert items(known) == []
+    # Older chats are out: the second one has no habits call.
+    assert reviewer.run(report()) == "reviewed"
+    reviewer.sql("UPDATE assistant_memory_resets SET cleared_at=cleared_at-interval '17 minutes'")
+    reviewer.sql("UPDATE assistant_messages SET created_at=created_at-interval '1 day'")
+    prod_chats(known, reviewer)
+    assert reviewer.run(report(), learned_prod()) == "reviewed"
+    assert "Chat C2" in reviewer.asked(1) and "Chat C3" not in reviewer.asked(1)
+    assert names(known) == ["“prod”: payments-eu"]
+
+
+def test_what_was_learned_fades_and_what_was_told_stays(known, reviewer):
+    """Requirements: REV-82; assistant 13 and 14."""
+    prod_chats(known, reviewer)
+    reviewer.run(report(), learned_prod())
+    tell(known, text="Remember short answers", what="length", length="short")
+    reviewer.sql("UPDATE assistant_memory SET last_used_at=last_used_at-interval '59 days'")
+    assert asyncio.run(reviewer.service.unit(memory.expire)) == {}
+    reviewer.sql("UPDATE assistant_memory SET last_used_at=last_used_at-interval '2 days'")
+    assert asyncio.run(reviewer.service.unit(memory.expire)) == {"words": 1}
+    assert [item["source"] for item in items(known)] == ["told"]
+
+
+def test_an_outage_holds_chats_back_and_a_bad_chat_does_not(known, reviewer):
+    """Requirements: REV-82; assistant 14; plan A14."""
+    first = finished(known, reviewer, minutes=30)
+    second = finished(known, reviewer)
+    for _ in range(5):  # the endpoint is down: no try is counted
+        assert reviewer.run(ModelUnavailable("connection")) == "failed"
+        assert reviewer.events[-1][1]["error_code"] == "assistant_model_unavailable"
+        assert reviewer.wait == review.OUTAGE_SECONDS
+        assert reviewer.review_row(first)["tries"] == 0
+        reviewer.sql("UPDATE assistant_chat_reviews SET next_try_at=NULL")
+    control = asyncio.run(reviewer.service.unit(review.signs, None))[0]
+    assert control["waiting_chats"] == 2 and 800 < control["oldest"] < 1000
+    (state,) = reviewer.sql("SELECT * FROM assistant_review_control")
+    assert state["failing_since"] is not None and state["heartbeat_at"] is not None
+    # Chats go on as before.
+    _, stream = known.ask("What is firing?", say("Nothing."))
+    assert "error" not in stream
+
+    # Back again: a chat whose answers can't be used lets the next one pass.
+    assert reviewer.run(say("No tool.")) == "failed"
+    assert reviewer.wait == 0 and reviewer.review_row(first)["tries"] == 1
+    assert reviewer.run(report(NEW), learn()) == "reviewed"
+    assert reviewer.review_row(second)["reviewed_seq"] >= 0
+    (state,) = reviewer.sql("SELECT * FROM assistant_review_control")
+    assert state["failing_since"] is None and state["last_review_at"] is not None
+    assert reviewer.run() is None  # the first one waits a minute
+    reviewer.retry_now()
+    # The model answered other chats since: now an outage of this chat counts.
+    assert reviewer.run(ModelUnavailable("http_400")) == "failed"
+    reviewer.retry_now()
+    assert reviewer.run(say("No tool.")) == "given_up"
+    reviewer.retry_now()
+    assert reviewer.run() is None
+    # Continued later, it is reviewed again from there.
+    known.send(first, "And now?", say("Nothing."))
+    reviewer.idle(first)
+    assert reviewer.run(report(), learn()) == "reviewed"
+    assert "[M2 new" in reviewer.asked() and "[M1 context" in reviewer.asked()
+
+
+def test_the_service_works_through_the_chats_until_it_is_stopped(known, reviewer, tmp_path):
+    """Requirements: REV-82; assistant 14; worker scope 7."""
+    health = WorkerHealth(tmp_path / "health", "assistant-review")
+    service = reviewer.service
+    service.health = health
+    chat = finished(known, reviewer)
+    reviewer.model.script = [report(NEW)]
+
+    async def run():
+        running = asyncio.create_task(service.run())
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if reviewer.events and reviewer.events[-1][0] == "assistant_review":
+                break
+        service.stopping.set()
+        await asyncio.wait_for(running, 5)
+
+    asyncio.run(run())
+    assert reviewer.events[-1][1]["outcome"] == "reviewed", reviewer.events
+    assert reviewer.review_row(chat)["claimed_by"] is None
+    assert json.loads((tmp_path / "health").read_text())["ready"] is True
+    (state,) = reviewer.sql("SELECT * FROM assistant_review_control")
+    assert state["heartbeat_at"] is not None
