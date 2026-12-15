@@ -197,7 +197,7 @@ reviewed, and a chat is reviewed 15 minutes after its last activity.
 |---|---|
 | `keep_assistant_oldest_wait_seconds` above 3,600, with `keep_assistant_chats_waiting` growing | Reviews can't keep up, or fail. The page shows its banner after 15 minutes of failures only. |
 | `assistant_review` with outcome `failed` and `assistant_model_unavailable` | The model endpoint refuses or times out. Chats wait, and the service tries again every minute. |
-| `assistant_review` with outcome `given_up` or `malformed_answer` | The model answers in the wrong shape. Those chats aren't reviewed. Run the quality evaluation again. |
+| `assistant_review` with outcome `given_up`, or `failed` with `malformed_answer` | The model answers in the wrong shape. Those chats aren't reviewed. Run the quality evaluation again. |
 | `keep_assistant_entries_refused_total` rising | Entries still held a name after one rewrite and were dropped. |
 | `keep_assistant_model_seconds` in the Product API, before and after the start | The service adds one model call at a time to the endpoint that answers users. |
 | The pod restarts, or `worker_capability_unavailable` with this role | It can't reach PostgreSQL, or its login lacks the role. |
@@ -206,14 +206,16 @@ reviewed, and a chat is reviewed 15 minutes after its last activity.
 type each week are
 `sum by (reason) (increase(keep_events_total{event="assistant_problem",outcome="new"}[7d]))`;
 `outcome` is also `seen`, `came_back`, `fixed`, `dismissed` or `reopened`. `assistant_memory`
-counts what is learned, remembered, forgotten and expired, by area. `keep_assistant_problems`
+counts what is learned, remembered and forgotten, by area; an `expired` event stands for all
+items of its area that faded in one pass, and its log record holds their number as `count`.
+`keep_assistant_problems`
 is the size of the list now, by status and type. The tables `assistant_problems`,
 `assistant_problem_sightings` and `assistant_problem_changes` hold the same without any
 message text; a report that reads them needs its own read-only login.
 
 **Photographing the list.** Picture view is made for a photo that leaves the private
-network. Keep checks every entry for names, but it can't recognise an ordinary word that a
-user typed as a name, or a secret made of ordinary words. **Read every page before you
+network. Keep checks every entry for names, but it can't recognise an ordinary word that
+stands for a name in the chat, or a secret made of ordinary words. **Read every page before you
 photograph it**, and dismiss an entry that shouldn't leave. Mark an entry fixed only when
 the fix runs in this installation: marked earlier, it comes back with the next chat. The
 picture names the build from `KEEP_SERVICE_VERSION`, which the Product API image gets as a

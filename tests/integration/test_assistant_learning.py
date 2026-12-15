@@ -12,6 +12,7 @@ import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 import json
+from threading import Event, Thread
 from uuid import UUID, uuid4
 
 import pytest
@@ -133,6 +134,29 @@ def test_remember_change_and_forget_each_leave_a_receipt_that_undo_takes_back(kn
         if block["kind"] == "memory"
     ]
     assert states == ["saved", "undone", "undone"]
+
+
+def test_undo_puts_back_a_period_that_can_be_read_again(known):
+    """Requirements: REV-82; assistant 13; plan A11. A stored message turns numbers into
+    text; what Undo puts back is the number."""
+    chat, _, _ = tell(known, text="Remember the last 24 hours", what="period", hours=24)
+    _, changed_id, changed = tell(known, chat, "Change it to two days", what="period", hours=48)
+    assert undo(known, changed_id, changed).status_code == 200
+    assert names(known) == ["The last 24 hours when you give no time"]
+    request = "Forget my usual period"
+    _, stream = known.send(
+        chat,
+        request,
+        calls(("forget", {"request": request, "what": "period"})),
+        verdict(forget=True),
+        say("Done."),
+    )
+    assert undo(known, *receipt(stream)).status_code == 200
+    assert names(known) == ["The last 24 hours when you give no time"]
+    _, stream = known.send(
+        chat, "What fired?", calls(("use_habit", {"habit": "period"})), say("Two.")
+    )
+    assert stream["step"][-1]["detail"] == "The last 24 hours"
 
 
 def test_the_next_message_uses_what_was_told(known):
@@ -404,6 +428,17 @@ def test_a_chat_is_reviewed_once_after_it_ended(known, reviewer):
     assert reviewer.problems() == []  # M1 was reviewed before
     assert reviewer.run() is None
 
+    # Continued right after the service took the chat: that message waits for its own turn.
+    known.send(chat, "And today?", say("One."))
+    reviewer.idle(chat)
+    taken = reviewer.claim()
+    known.send(chat, "And tomorrow?", say("Nobody knows."))
+    assert reviewer.run(report(), claimed=taken) == "reviewed"
+    assert "And today?" in reviewer.asked() and "And tomorrow?" not in reviewer.asked()
+    reviewer.idle(chat)
+    assert reviewer.run(report()) == "reviewed"
+    assert "Nobody knows." in reviewer.asked().split("[M4 new")[1]
+
 
 def test_a_chat_waits_while_a_card_waits(known, reviewer):
     """Requirements: REV-82; assistant 14; plan A2."""
@@ -632,6 +667,29 @@ def test_after_clear_everything_learning_starts_again(known, reviewer):
     assert names(known) == ["“prod”: payments-eu"]
 
 
+def test_a_clear_that_commits_after_the_chats_were_read_still_counts(known, reviewer):
+    """Requirements: REV-82; assistant 13 and 14; plan A12."""
+    prod_chats(known, reviewer)
+    began, answered = Event(), Event()
+
+    def clear():
+        with known.db.transaction() as conn:
+            memory.clear(conn, known.tenant, known.me)
+            began.set()
+            assert answered.wait(10)
+
+    def committed():
+        answered.set()
+        clearing.join(10)
+        return learned_prod()
+
+    clearing = Thread(target=clear)
+    clearing.start()
+    assert began.wait(10)
+    assert reviewer.run(report(), committed) == "reviewed"
+    assert items(known) == []
+
+
 def test_what_was_learned_fades_and_what_was_told_stays(known, reviewer):
     """Requirements: REV-82; assistant 13 and 14."""
     prod_chats(known, reviewer)
@@ -656,6 +714,10 @@ def test_an_outage_holds_chats_back_and_a_bad_chat_does_not(known, reviewer):
         reviewer.sql("UPDATE assistant_chat_reviews SET next_try_at=NULL")
     control = asyncio.run(reviewer.service.unit(review.signs, None))[0]
     assert control["waiting_chats"] == 2 and 800 < control["oldest"] < 1000
+    # A chat counts as waiting until its review is stored, also while the model hangs.
+    taken = reviewer.claim()
+    assert asyncio.run(reviewer.service.unit(review.signs, taken))[0]["waiting_chats"] == 2
+    asyncio.run(reviewer.service.unit(review.release, taken))
     (state,) = reviewer.sql("SELECT * FROM assistant_review_control")
     assert state["failing_since"] is not None and state["heartbeat_at"] is not None
     # Chats go on as before.
