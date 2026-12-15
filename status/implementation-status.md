@@ -1,5 +1,58 @@
 # Implementation status
 
+## 2026-12-15 The assistant lists its problems and learns each user (REV-82)
+
+One always-running service, `python -m keep.assistant.review` from the Product API image,
+goes over finished assistant chats. It lists what the assistant got wrong for global super
+admins (Administration, Assistant, with Picture view for photographing) and learns how each
+user works. Users see and remove what is known about them in the panel, and the assistant
+remembers, changes or forgets something only when they ask for it. Migration 0073, its own
+database role, login and deployment. Built on `feat/assistant-learning` in seven
+repositories; the four other services only re-pin keep-domain. Not merged or deployed.
+
+- Executed on 2026-12-15 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
+  - keep-migrations: 56 tests pass; 0073 also runs on an empty database, and a missing role
+    stops it with a message.
+  - keep-domain: 1101 unit tests pass; five native CEL tests passed only when run alone,
+    because the laptop was loaded.
+  - keep-api: 643 unit tests pass.
+  - keep-delivery: 593 unit tests pass and 63 are skipped; 65 PostgreSQL tests pass
+    (`test_assistant_learning.py`, `test_assistant_core.py`). `check_contracts.py`,
+    `verify_documents.py`, `check_context.py` and the boundary check on the branch's sources
+    pass.
+  - keep-frontend: `assistant-problems`, `assistant-panel`, `navigation-session` and `theme`
+    specs pass (40 tests); type check and Prettier are clean.
+- Quality with a real model (A15): Claude Haiku 5.5 as the assistant, Claude Sonnet 5.5 as
+  the judge, 30 + 15 + 20 made-up cases, three repeats. Planted problems found 54 of 60
+  (held out of tuning: 11 of 12), none reported in the clean chats, every repeat matched to
+  its entry, no name in an entry. Planted habits found 29 of 30, none invented. Explicit
+  requests saved 29 of 30, nothing saved without one. The judge agrees with 30 of 30 labels,
+  which the coding agent wrote. It took three rounds of prompt changes; raw results are in
+  [`qualification/assistant-learning`](../qualification/assistant-learning/README.md).
+- Journey in the real UI, on a side stack (API, review service, UI, PostgreSQL and the fake
+  model, without Kafka, Elasticsearch and Redis): two people's chats were reviewed by
+  themselves 15 minutes after the last message; the page showed one problem with 3 times and
+  2 users; "my services" was learned from 2 chats; "remember" showed its receipt with Undo;
+  a person who isn't a super admin got 403; a problem marked fixed came back after the next
+  chat that showed it.
+- Smoke on GitHub, run `02358998-21e5-4b27-9fa5-65b517573b92`
+  ([job](https://github.com/keep-alert-operations/keep-delivery/actions/runs/49614212506)):
+  S1 to S4 pass, `stack_includes_change: yes`. It ran the final source with main's pin files,
+  because the runner can't install commits that aren't pushed; the review service started
+  there with its own login and stayed idle, because the assistant is off on the runner. A run
+  with the new pins follows the push.
+- Two independent reviewers found 16 problems: 13 were fixed, 2 in part and 1 was left. An
+  independent verification of A1 to A17 then found two unmet criteria, fixed since: names
+  made of ordinary words ("web-server-01") reached the list, and a long model name made
+  Picture view scroll. Known limits are in assistant specification sections 13 to 15.
+- Not verified:
+  - the open-source model in the private network: run the same evaluation there before the
+    first start;
+  - the full local Docker stack, because the laptop had 3.9 GB free and the stack needs
+    about 7.5 GB;
+  - building the Product API image (Docker wasn't running), and everything on OpenShift: the
+    template is checked only as rendered.
+
 ## 2026-12-12 Assistant: an answered answer keeps no reply choices (REV-79)
 
 The user reported that an answer's suggested replies stayed selectable after they picked

@@ -325,6 +325,15 @@ def environment():
             "KEEP_LOCAL_WORKER_URL",
             f"postgresql://keep_local_worker:{creds['worker_password']}@127.0.0.1:55433/keep_local?connect_timeout=5",
         ),
+        # REV-82: the assistant's review service has its own login. `database` creates it, so
+        # a stack from before it has none until its next start.
+        **(
+            {
+                "KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL": f"postgresql://keep_local_assistant_review:{creds['assistant_review_password']}@127.0.0.1:55433/keep_local?connect_timeout=5"
+            }
+            if creds.get("assistant_review_password")
+            else {}
+        ),
         "KEEP_WRAPPING_KEY": creds["wrapping_key"],
         "KEEP_DEPLOYMENT_EPOCH": creds["deployment_epoch"],
         "KEEP_PUBLIC_ORIGIN": ORIGIN,
@@ -457,6 +466,11 @@ def database():
         for role, parent, field in (
             ("keep_local_api", "keep_api", "api_password"),
             ("keep_local_worker", "keep_worker", "worker_password"),
+            (
+                "keep_local_assistant_review",
+                "keep_assistant_review",
+                "assistant_review_password",
+            ),
         ):
             creds.setdefault(field, secrets.token_urlsafe(32))
             if not conn.execute(

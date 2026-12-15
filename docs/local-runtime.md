@@ -235,7 +235,8 @@ Correlation rules and maintenance windows have no capability gate. Per-rule and
 per-window Enable/Disable still apply. `scripts/local_identity.py` always points
 `KEEP_CAPACITY_PROFILE` at `qualification/development-capacity.json`, which sets
 no correlation or maintenance budgets, so both run without limits here. The
-launcher always starts the `correlation` worker with `source` and `indexer`.
+launcher always starts the `correlation` worker with `source`, `indexer` and the
+assistant's review service.
 Window deletion still requires the `recovery` and `human_auth` gates and the
 recovery evidence store, so it remains unavailable until protected recovery exists.
 The REV-30 preview, `scripts/local_correlation.py` and its
@@ -382,6 +383,21 @@ wrong shape) or `fake:slow` (75 seconds, past the 60-second limit of one model c
 show the panel's can't-reach-the-model state. Anything else gets a short help answer. With the
 fake stopped, the panel says it can't reach its model.
 
+**The review service (REV-82)** always runs next to the workers as `assistant_review`
+(`python -m keep.assistant.review`), with its own login `keep_local_assistant_review` and
+two connections. With the assistant off it does nothing. Start creates the login, so the
+first start after this change must be a normal Start, not only `local_identity.py
+environment`. To see it work with the fake model:
+
+1. In two new chats, write "My services are payments-api and checkout-api. How many alerts
+   are firing? fake:wrong". The marker `fake:wrong` makes the fake report a problem.
+2. Wait 15 minutes after the second answer, and up to a minute more.
+3. As a super admin, open Administration, Assistant: one problem, 2 times. In the panel,
+   "What I know about you" lists "my services", learned from 2 chats.
+
+"Remember that my services are payments-api and checkout-api" saves the word at once, and
+"Forget my services" removes it.
+
 ## Logs in Elasticsearch (REV-74)
 
 The Compose stack runs one Fluent Bit. The launcher puts its address in the generated
@@ -466,6 +482,7 @@ application ports do not serve `/metrics`.
 | Source processor | 59103 | `keep-processor` |
 | Indexer | 59104 | `keep-indexer` |
 | Correlation | 59105 | `keep-correlation` |
+| Assistant review service | 59106 | `keep-assistant-review` |
 | Fluent Bit | container port 2020 | `keep-fluent-bit` |
 
 | What | Where |

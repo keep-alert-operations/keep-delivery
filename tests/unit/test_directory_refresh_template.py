@@ -39,7 +39,8 @@ def defaults():
 
 def process(template, values):
     """``oc process`` substitution: ``${X}`` inside strings, ``${{X}}`` as a JSON value."""
-    params = {**defaults(), **values}
+    stated = {p["name"]: p["value"] for p in template["parameters"] if "value" in p}
+    params = {**stated, **values}
     missing = [p["name"] for p in template["parameters"] if p.get("required")
                and p["name"] not in params]
     assert not missing, missing

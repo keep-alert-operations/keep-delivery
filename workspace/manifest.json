@@ -4,43 +4,43 @@
   "repositories": {
     "keep-contracts": {
       "url": "https://github.com/keep-alert-operations/keep-contracts.git",
-      "revision": "2706da230a83ef0bff6b465fb824dc91d70fa237"
+      "revision": "61c409b45342f52481a177d034f33beab42cf5a3"
     },
     "keep-domain": {
       "url": "https://github.com/keep-alert-operations/keep-domain.git",
-      "revision": "6d684582edef6f3be85315a625cc1df6b6563bb0"
+      "revision": "856ac97bee46bd0cd791011b57287b05f522d50d"
     },
     "keep-migrations": {
       "url": "https://github.com/keep-alert-operations/keep-migrations.git",
-      "revision": "f18c0a169a20cdb3108b1c41235be4081eee6b5b"
+      "revision": "0b8f9cb2282cdec7715f597b5ba50ad813267d48"
     },
     "keep-api": {
       "url": "https://github.com/keep-alert-operations/keep-api.git",
-      "revision": "1c6f1aa626b9f139a6eb6a4e477ef06a6db45931"
+      "revision": "d9455ee6ff75773565737b048287228563e2706e"
     },
     "keep-ingestion": {
       "url": "https://github.com/keep-alert-operations/keep-ingestion.git",
-      "revision": "03ae6cdc6342f862474cd6d970040cf7f11c0054"
+      "revision": "a72b037b1be04c5daae587f8c443583b04c9f36d"
     },
     "keep-processor": {
       "url": "https://github.com/keep-alert-operations/keep-processor.git",
-      "revision": "df8373b5c96dbc2c67458e86b0074f3ab868d5ba"
+      "revision": "436724c793526d0c6308861dfcb991c6794336c9"
     },
     "keep-correlation": {
       "url": "https://github.com/keep-alert-operations/keep-correlation.git",
-      "revision": "66ad8ba20378167acae4dcf290ae91948c3838e3"
+      "revision": "3c839b174a5532b00a2ee4e9a7a4e098e0cbc27b"
     },
     "keep-indexer": {
       "url": "https://github.com/keep-alert-operations/keep-indexer.git",
-      "revision": "93140d66347ca5a68ee9f517170e14aa9db01b0d"
+      "revision": "2c15d36564faab3bf50a62e9129ff0cff662fd98"
     },
     "keep-frontend": {
       "url": "https://github.com/keep-alert-operations/keep-frontend.git",
-      "revision": "68809645a5f65281fa835272747640d166896af0"
+      "revision": "8b7b75a880f2efda0f15e093816a642e9511df0d"
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
-      "revision": "00287aea115eced7645390d72e2140cf5e9b264e"
+      "revision": "294dea9f0432a76ecdc8509bf15fc887dc2172dc"
     },
     "keep-delivery": {
       "url": "https://github.com/keep-alert-operations/keep-delivery.git",
