@@ -45,7 +45,7 @@ def call(name, **arguments):
 
 
 class ScriptedModel:
-    provider = "openai"
+    provider, model = "openai", "scripted"
 
     def __init__(self):
         self.script, self.calls = [], []

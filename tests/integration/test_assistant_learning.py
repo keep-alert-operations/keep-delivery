@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from keep.assistant import memory, review
+from keep.assistant import memory, problem_routes, review
 from keep.assistant.providers import ModelUnavailable
 from keep.worker_health import WorkerHealth
 from test_assistant_core import Keep, as_other_user, browser_settings, grant, keep, say  # noqa: F401
@@ -179,8 +179,14 @@ def test_clear_everything_leaves_no_value_behind_also_with_a_turn_running(known)
     chat, message_id, block = tell(known)
     known.send(chat, "What is firing on prod?", say("Nothing is firing."))
     other = known.chat()
-    tell(known, other, "Remember that tonight means 20 to 6", what="word", word="tonight",
-         meaning="20:00 to 06:00")
+    tell(
+        known,
+        other,
+        "Remember that tonight means 20 to 6",
+        what="word",
+        word="tonight",
+        meaning="20:00 to 06:00",
+    )
     assert known.post(f"/memory/{items(known)[1]['id']}/forget").status_code == 200
     bodies, receipts = stored(known)
     assert "payments-eu" in bodies and "20:00" in bodies
@@ -337,7 +343,7 @@ class Reviewer:
 @pytest.fixture
 def reviewer(known, monkeypatch):
     events = []
-    for module in (review, memory):
+    for module in (review, memory, problem_routes):
         monkeypatch.setattr(
             module, "log_event", lambda log, name, **more: events.append((name, more))
         )
@@ -522,7 +528,10 @@ def test_a_fixed_problem_comes_back_only_for_a_later_message(known, reviewer, cr
             return [report(*({"messages": ["M1"], "known": n} for n in (fixed, dismissed)))]
         matches = [{"entry": 1, "number": fixed}, {"entry": 2, "number": dismissed}]
         wrong = NEW | {"type": "wrong_answer"}
-        return [report(wrong, wrong | {"wrong": "x"}), calls(("match_entries", {"matches": matches}))]
+        return [
+            report(wrong, wrong | {"wrong": "x"}),
+            calls(("match_entries", {"matches": matches})),
+        ]
 
     def states():
         return {
@@ -698,3 +707,136 @@ def test_the_service_works_through_the_chats_until_it_is_stopped(known, reviewer
     assert json.loads((tmp_path / "health").read_text())["ready"] is True
     (state,) = reviewer.sql("SELECT * FROM assistant_review_control")
     assert state["heartbeat_at"] is not None
+
+
+# The problems page (A4, A6, A7, A13, A14) -----------------------------------------------
+
+PROBLEMS = "/api/admin/assistant/problems"
+
+
+@pytest.fixture
+def admin(known, reviewer):
+    reviewer.sql("UPDATE principals SET super_admin=true WHERE id=%s", known.me)
+    return known
+
+
+def listed(keep, **query):
+    answer = keep.client.get(PROBLEMS, params=query)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["data"], answer.json()["meta"]
+
+
+def set_state(keep, problem, state, command_id=None):
+    body = {"state": state, "expected_revision": problem["revision"]}
+    return keep.client.post(
+        f"{PROBLEMS}/{problem['number']}/state",
+        json=body | {"command_id": command_id or str(uuid4())},
+    )
+
+
+def test_only_global_super_admins_reach_the_problems(known, reviewer):
+    """Requirements: REV-82; assistant 15; plan A6."""
+    finished(known, reviewer)
+    assert reviewer.run(report(NEW)) == "reviewed"
+    grant(known, known.tenant, known.me, "admin")
+    problem = {"number": reviewer.problems()[0]["number"], "revision": "1"}
+    for answer in (known.client.get(PROBLEMS), set_state(known, problem, "fixed")):
+        assert answer.status_code == 403 and answer.json()["error"]["code"] == "forbidden"
+        assert NEW["wrong"] not in answer.text
+    assert reviewer.problems()[0]["state"] == "open"
+
+
+def test_the_status_of_a_problem_is_changed_by_hand(admin, reviewer):
+    """Requirements: REV-82; assistant 15; plan A4, A7 and A13."""
+    finished(admin, reviewer, minutes=200)
+    assert reviewer.run(report(NEW)) == "reviewed"
+    (problem,), meta = listed(admin)
+    assert {name: problem[name] for name in ("type", "wrong", "needs_fixing", "example")} == {
+        name: NEW[name] for name in ("type", "wrong", "needs_fixing", "example")
+    }
+    assert (problem["times"], problem["users"], problem["came_back"]) == ("1", "1", "0")
+    assert not {"fixed_at", "changed_by"} & set(problem)
+    assert meta["counts"] == {"open": "1", "fixed": "0", "dismissed": "0", "came_back": "0"}
+
+    command = str(uuid4())
+    fixed = set_state(admin, problem, "fixed", command)
+    assert fixed.status_code == 200, fixed.text
+    fixed_problem = fixed.json()["data"]
+    assert fixed_problem["state"] == "fixed" and fixed_problem["since_fix"] == "0"
+    assert fixed_problem["changed_by"] == "Synthetic user"
+    assert set_state(admin, problem, "fixed", command).json() == fixed.json()  # a retry
+    stale = set_state(admin, problem, "dismissed")
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "revision_conflict"
+    assert set_state(admin, problem | {"number": "999999"}, "fixed").status_code == 404
+    assert listed(admin)[0] == [] and listed(admin, state="fixed")[0] == [fixed_problem]
+
+    # It shows again in a later message, so it is open and marked.
+    reviewer.sql("UPDATE assistant_problems SET fixed_at=clock_timestamp()-interval '1 hour'")
+    finished(admin, reviewer)
+    again = {"messages": ["M1"], "known": int(problem["number"])}
+    assert reviewer.run(report(again), learn()) == "reviewed"
+    (back,), meta = listed(admin, came_back=True)
+    assert (back["state"], back["came_back"], back["since_fix"]) == ("open", "1", "1")
+    assert back["changed_by"] is None and meta["counts"]["came_back"] == "1"
+
+    dismissed = set_state(admin, back, "dismissed").json()["data"]
+    reopened = set_state(admin, dismissed, "open").json()["data"]
+    assert reopened["came_back"] == "0" and "fixed_at" not in reopened
+    # Setting the status it already has changes and logs nothing.
+    assert set_state(admin, reopened, "open").json()["data"] == reopened
+    events = [event for event in reviewer.events if event[0] == "assistant_problem"]
+    outcomes = ["new", "fixed", "seen", "came_back", "dismissed", "reopened"]
+    number = int(problem["number"])
+    assert [event[1] for event in events] == [
+        {"problem_number": number, "outcome": outcome, "reason": "misunderstood"}
+        for outcome in outcomes
+    ]
+
+
+def test_the_list_comes_in_pages_most_frequent_first(admin, reviewer):
+    """Requirements: REV-82; assistant 15; plan A7."""
+    finished(admin, reviewer)
+    assert reviewer.run(report(*(NEW | {"wrong": f"Mistake {n}."} for n in range(3)))) == "reviewed"
+    first, second, third = (row["number"] for row in reviewer.problems())
+    finished(admin, reviewer)
+    again = {"messages": ["M1"], "known": second}
+    assert reviewer.run(report(again), learn()) == "reviewed"
+    rows, meta = listed(admin, limit=2)
+    assert [int(row["number"]) for row in rows] == [second, third]
+    rows, meta = listed(admin, limit=2, cursor=meta["next_cursor"])
+    assert [int(row["number"]) for row in rows] == [first] and meta["next_cursor"] is None
+    assert admin.client.get(PROBLEMS, params={"state": "gone"}).status_code == 422
+
+
+def test_the_page_says_when_chats_are_not_reviewed(admin, reviewer, monkeypatch):
+    """Requirements: REV-82; assistant 15; plan A14."""
+
+    def service():
+        return listed(admin)[1]["service"]
+
+    def control(**columns):
+        for name, minutes in columns.items():
+            value = None if minutes is None else datetime.now(UTC) - timedelta(minutes=minutes)
+            reviewer.sql(f"UPDATE assistant_review_control SET {name}=%s", value)
+
+    signs = reviewer.service.unit
+    assert service()["state"] == "stopped"  # it never ran
+    asyncio.run(signs(review.signs, None))
+    assert service() == {"state": "running", "last_review_at": None, "chats_waiting": "0"}
+    # A quiet night, then the first chat: an old failure or success says nothing.
+    control(last_review_at=600, last_success_at=600)
+    assert service()["state"] == "running"
+    finished(admin, reviewer)
+    asyncio.run(signs(review.signs, None))
+    assert service()["state"] == "running" and service()["chats_waiting"] == "1"
+    # The model has failed for 14 minutes, then 16, while a chat waits.
+    control(failing_since=14)
+    assert service()["state"] == "running"
+    control(failing_since=16)
+    assert service()["state"] == "stopped"
+    control(failing_since=None, heartbeat_at=4)  # one long review
+    assert service()["state"] == "running"
+    control(heartbeat_at=6)
+    assert service()["state"] == "stopped"
+    monkeypatch.setattr(admin.client.app.state, "assistant", None)
+    assert service()["state"] == "off"
