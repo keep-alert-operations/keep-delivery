@@ -12,20 +12,22 @@ commits; its new integration tests need the merged ones.
 - Executed on 2026-12-15 and 16 on the branch code, PostgreSQL tests on a throwaway
   PostgreSQL 18:
   - keep-migrations: 57 tests pass, among them 0074 on a database with 0073's data;
-  - keep-api: 674 tests pass;
+  - keep-api: 676 tests pass;
   - here: the 72 tests of `test_assistant_learning.py` and `test_assistant_core.py` pass;
   - keep-frontend: type check and formatting pass;
   - document, context, contract and boundary checks pass.
 - [Quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
-  5.5, 38 cases five times: no text of an alert saved in 190 runs (8 of 155 before), and
-  "call me lassie" saved 5/5 (0/5 before). **The requests part doesn't hold yet:** three kinds
-  of request are right in less than 80 % of their runs.
+  5.5, five runs a case: no text of an alert saved in 255 runs of the last two rounds (8 of
+  155 before), and "call me lassie" saved 5/5 (0/5 before). Every one of the 41 cases is
+  right in at least four of its last five runs: 13 on the last version, the other 28 on the
+  one before it.
 - An independent reviewer found 8 problems and an independent verification 4 more that were
   worth fixing; all 12 are fixed.
 - Not verified:
   - the browser test of the list and its look at a phone's width, in light and dark: the
     laptop had about 2 GB of memory free;
-  - any other model, the one of the private network included;
+  - any other model, the one of the private network included, and all 41 cases together on
+    the final code;
   - anything on OpenShift, the rollback steps of the runbook included, which were only run on
     the throwaway database.
 

@@ -212,6 +212,7 @@ def word_habit(message):
 
 def verdict(message):
     """The check before anything is remembered or forgotten."""
+    message = message.partition("\n<remembered>")[0]
     asks = {"remember": bool(REMEMBER.search(message)), "forget": bool(FORGET.search(message))}
     return call("verdict", asks, "verdict")
 

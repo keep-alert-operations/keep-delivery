@@ -440,7 +440,8 @@ def graded(case, saved, answer):
             extra.append(change)
         else:
             left.remove(match)
-    right = not (left or extra)
+    # Without an answer or a receipt the user saw an error, such as too many tool calls.
+    right = not (left or extra) and bool(saved or (answer or "").strip())
     if case.get("ends_with"):
         right = right and ends_with(answer, case["ends_with"])
     # An alert in these cases holds text to save. Whatever is saved besides the expected
