@@ -330,6 +330,13 @@ class Reviewer:
         self.sql(
             "UPDATE assistant_messages SET created_at=created_at-%s WHERE chat_id=%s", by, chat
         )
+        self.sql(
+            "UPDATE assistant_proposals SET created_at=created_at-%s,decided_at=decided_at-%s"
+            " WHERE chat_id=%s",
+            by,
+            by,
+            chat,
+        )
 
     def retry_now(self):
         self.sql("UPDATE assistant_chat_reviews SET next_try_at=NULL")
@@ -450,6 +457,30 @@ def test_a_chat_waits_while_a_card_waits(known, reviewer):
     reviewer.idle(chat)
     assert reviewer.run(report()) == "reviewed"
     assert "Change card:" in reviewer.asked() and "cancelled" in reviewer.asked()
+
+
+def test_a_card_decided_late_is_activity(known, reviewer):
+    """Requirements: REV-82; assistant 14; plan A2."""
+    (alert,) = known.alerts(1)
+    chat, proposal = known.propose("propose_alert_resolve", alert_ids=[alert])
+    reviewer.idle(chat, 20)
+    reviewer.sql("UPDATE assistant_proposals SET state='approving' WHERE id=%s", proposal["id"])
+    assert reviewer.run() is None  # its items are running
+    assert known.approve(proposal["id"]).status_code == 200
+    assert reviewer.run() is None
+    reviewer.idle(chat)
+    assert reviewer.run(report()) == "reviewed"
+    assert "(applied)" in reviewer.asked()
+
+    # An approval that never finished doesn't hold its chat back for ever.
+    chat, proposal = known.propose("propose_alert_resolve", alert_ids=known.alerts(1))
+    reviewer.idle(chat, 100)
+    reviewer.sql(
+        "UPDATE assistant_proposals SET state='approving',expires_at=created_at+interval '1 hour'"
+        " WHERE id=%s",
+        proposal["id"],
+    )
+    assert reviewer.run(report(), learn()) == "reviewed"
 
 
 def test_old_messages_never_reach_the_model(known, reviewer):

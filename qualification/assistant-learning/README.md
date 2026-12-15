@@ -64,4 +64,7 @@ What this doesn't show:
 - In the chats with a planted problem, round 3 also listed 7 other entries (of 60 chats).
   Some are fair and some are small or wrong, so expect entries that deserve "Dismiss".
 - The name check dropped 1 entry in 90 reviews rather than list it with words from the chat.
+  It became stricter after these runs: it also refuses an unfamiliar capitalised word that
+  the chat spells in another script, and names made of ordinary words ("web-server-01").
+  Replayed on the stored answers, it refuses none of the 49 entries these runs listed.
 - Three repeats don't detect a small drop in a single case.
