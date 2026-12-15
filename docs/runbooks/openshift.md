@@ -106,7 +106,7 @@ secrets: Keep never logs or shows them. Both SDKs send the key as
 `Authorization: Bearer`, so the endpoint or its gateway must accept that header. When
 the endpoint uses a company CA, mount it with `BINDING_SECRET` and set
 `KEEP_ASSISTANT_CA_FILE` to that file. A missing or unusable value leaves the assistant
-off with one start-up warning naming the setting. Apply migrations 0072 and 0073 before
+off with one start-up warning naming the setting. Apply migrations 0072 to 0074 before
 the Product API. The Product API must reach the endpoint through network policy and egress
 (`EGRESS_RULES`). Before enabling it in production, the operating teams qualify the
 endpoint's capacity (SC 23).
@@ -145,7 +145,7 @@ It serves no route and needs only PostgreSQL and the model endpoint.
 [the quality evaluation](../../qualification/assistant-learning/README.md) against it. If
 it fails its rule, leave the service at zero replicas. Everything else keeps working.
 
-**Order.** Migration 0073, the Product API, the frontend, then this service. The panel
+**Order.** Migrations 0073 and 0074, the Product API, the frontend, then this service. The panel
 tells users that Keep reviews their chats, so it must be live before the first review.
 Only messages sent after the service's first start with a usable model endpoint are ever
 reviewed, and a chat is reviewed 15 minutes after its last activity.
@@ -189,7 +189,29 @@ reviewed, and a chat is reviewed 15 minutes after its last activity.
   aren't being reviewed. Chats wait at most 30 days, then they are no longer reviewed. A
   review that was cut off is done again.
 - **Roll back.** Stop this service first, then deploy the earlier frontend and Product API.
-  Leave 0073 in place: it changed no existing table.
+  Leave 0073 and 0074 in place: they changed no table that the earlier version reads.
+
+**Going back to a Product API without notes (REV-83).** Users can ask the assistant to
+remember anything, and it keeps that as a note in `assistant_memory`. A Product API of
+REV-82 knows 0073 but no notes: for a user who has one, every chat and "What I know about
+you" fail. An API from before REV-82 reads none of it. So before you deploy a REV-82 API
+again:
+
+1. Scale the Product API and this service to zero, so that nobody adds a note meanwhile.
+2. Connect to Keep PostgreSQL with a role that row-level security doesn't limit. Any other
+   role deletes nothing and gets no error. This must answer `t`:
+
+   ```sql
+   SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user;
+   ```
+3. Delete the notes and count what is left with the same role. The count must be 0. The
+   users lose their notes for good, so tell them.
+
+   ```sql
+   DELETE FROM assistant_memory WHERE area = 'notes';
+   SELECT count(*) FROM assistant_memory WHERE area = 'notes';
+   ```
+4. Deploy the earlier Product API, then start both again. Leave 0074 in place.
 
 **What to watch.** It logs as service `api` with the role `assistant-review`.
 

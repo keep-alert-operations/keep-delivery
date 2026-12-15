@@ -4,12 +4,12 @@ version = "0.1.0"
 description = "Workspace setup, local dependencies, deployments, release inventory and system verification."
 requires-python = ">=3.13,<3.14"
 dependencies = [
-  "keep-api @ git+https://github.com/keep-alert-operations/keep-api.git@a17d9f0809679c0a6a702f00ada429bd6bead77e",
+  "keep-api @ git+https://github.com/keep-alert-operations/keep-api.git@83a4c994644871c1c043d99e78f35e96785c3ab0",
   "keep-ingestion @ git+https://github.com/keep-alert-operations/keep-ingestion.git@ad0eb9bc37c8a6bab4b0381fdd625b8e3d07b234",
   "keep-processor @ git+https://github.com/keep-alert-operations/keep-processor.git@4d5d44be32c7f3c9f91ced9e4dfb871fc81914e9",
   "keep-correlation @ git+https://github.com/keep-alert-operations/keep-correlation.git@38fdfd17f4e1e93afd6085a12b8d5ed6baa711e2",
   "keep-indexer @ git+https://github.com/keep-alert-operations/keep-indexer.git@bbaf3a021d9c21baf81e20b5b9c14ebc6e7c1eba",
-  "keep-migrations @ git+https://github.com/keep-alert-operations/keep-migrations.git@1af16703d0460e4211c0a6ca51db455eb885ee5f"
+  "keep-migrations @ git+https://github.com/keep-alert-operations/keep-migrations.git@9c6d57ba3b3f0b764f30eea9d4cca1004392284b"
 ]
 
 [dependency-groups]

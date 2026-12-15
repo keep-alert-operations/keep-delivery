@@ -12,11 +12,11 @@
     },
     "keep-migrations": {
       "url": "https://github.com/keep-alert-operations/keep-migrations.git",
-      "revision": "1af16703d0460e4211c0a6ca51db455eb885ee5f"
+      "revision": "9c6d57ba3b3f0b764f30eea9d4cca1004392284b"
     },
     "keep-api": {
       "url": "https://github.com/keep-alert-operations/keep-api.git",
-      "revision": "a17d9f0809679c0a6a702f00ada429bd6bead77e"
+      "revision": "83a4c994644871c1c043d99e78f35e96785c3ab0"
     },
     "keep-ingestion": {
       "url": "https://github.com/keep-alert-operations/keep-ingestion.git",
@@ -36,11 +36,11 @@
     },
     "keep-frontend": {
       "url": "https://github.com/keep-alert-operations/keep-frontend.git",
-      "revision": "06972c11d0630345636cf33d928946bdc3af0ab4"
+      "revision": "535da54ec91abc369b832bb7e06f5f068f6ce359"
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
-      "revision": "a040648dfa7ef4aab13716f93227989b82cf5c02"
+      "revision": "5374a0baeb23d8a15ed7a2c694084763b6f17d73"
     },
     "keep-delivery": {
       "url": "https://github.com/keep-alert-operations/keep-delivery.git",

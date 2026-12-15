@@ -154,7 +154,7 @@ reach the pod's stderr only until Keep's OpenShift Fluent Bit exists (REV-74).
 One new always-running Deployment, `keep-assistant-review`
 ([template](../deploy/openshift/assistant-review.template.json),
 [runbook](../docs/runbooks/openshift.md#assistant-review-service-rev-82)). Before release,
-the team that operates the cluster applies migration 0073, creates the service's own login,
+the team that operates the cluster applies migrations 0073 and 0074, creates the service's own login,
 gives it egress to PostgreSQL and the model endpoint, and admits the metrics collector.
 Run the [quality evaluation](../qualification/assistant-learning/README.md) against the
 production model first: it was executed only with Claude Haiku 5.5 on made-up chats, so
