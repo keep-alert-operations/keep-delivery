@@ -1,5 +1,34 @@
 # Implementation status
 
+## 2026-12-16 The assistant remembers anything the user asks for (REV-83)
+
+On the branches `feat/assistant-notes`, not merged and not deployed: migrations, api,
+frontend, design and this repository. A user can ask the assistant to keep a note in their
+own words ("call me lassie from now on"); it is listed under "Other things you asked me to
+remember" and read in every later chat. What `remember` saves must come from the user, and
+Keep's code checks that. Migration 0074. This repository's pins still name the REV-82
+commits; its new integration tests need the merged ones.
+
+- Executed on 2026-12-15 and 16 on the branch code, PostgreSQL tests on a throwaway
+  PostgreSQL 18:
+  - keep-migrations: 57 tests pass, among them 0074 on a database with 0073's data;
+  - keep-api: 674 tests pass;
+  - here: the 72 tests of `test_assistant_learning.py` and `test_assistant_core.py` pass;
+  - keep-frontend: type check and formatting pass;
+  - document, context, contract and boundary checks pass.
+- [Quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
+  5.5, 38 cases five times: no text of an alert saved in 190 runs (8 of 155 before), and
+  "call me lassie" saved 5/5 (0/5 before). **The requests part doesn't hold yet:** three kinds
+  of request are right in less than 80 % of their runs.
+- An independent reviewer found 8 problems and an independent verification 4 more that were
+  worth fixing; all 12 are fixed.
+- Not verified:
+  - the browser test of the list and its look at a phone's width, in light and dark: the
+    laptop had about 2 GB of memory free;
+  - any other model, the one of the private network included;
+  - anything on OpenShift, the rollback steps of the runbook included, which were only run on
+    the throwaway database.
+
 ## 2026-12-15 The assistant lists its problems and learns each user (REV-82)
 
 One always-running service, `python -m keep.assistant.review` from the Product API image,
