@@ -149,6 +149,19 @@ change reaching Keep. The template is checked only as rendered: no OpenShift run
 scheduling, Forbid, deadline or environment-precedence evidence exists. The records
 reach the pod's stderr only until Keep's OpenShift Fluent Bit exists (REV-74).
 
+## REV-82 assistant review service
+
+One new always-running Deployment, `keep-assistant-review`
+([template](../deploy/openshift/assistant-review.template.json),
+[runbook](../docs/runbooks/openshift.md#assistant-review-service-rev-82)). Before release,
+the team that operates the cluster applies migration 0073, creates the service's own login,
+gives it egress to PostgreSQL and the model endpoint, and admits the metrics collector.
+Run the [quality evaluation](../qualification/assistant-learning/README.md) against the
+production model first: it was executed only with Claude Haiku 5.5 on made-up chats, so
+nothing is known about the model in the private network. Qualify the endpoint with the
+service's extra call next to the users' turns. The template is checked only as rendered: no
+OpenShift run, probe, network policy or image build evidence exists.
+
 ## REV-36 live publishing scope
 
 The Product API owns Redis hint publication and SSE; remove the separate live

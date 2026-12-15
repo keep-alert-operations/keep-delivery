@@ -7,12 +7,14 @@ import subprocess
 import sys
 
 WORKSPACE = Path(__file__).resolve().parents[2]
+# One repository may run as more than one process: the assistant's review service is a
+# second command of the Product API image (REV-82).
 ENTRYPOINTS = {
-    "keep-api": "keep.main",
-    "keep-ingestion": "keep.ingestion.main",
-    "keep-processor": "keep.processor.main",
-    "keep-correlation": "keep.correlation.main",
-    "keep-indexer": "keep.search.main",
+    "keep-api": ("keep.main", "keep.assistant.review"),
+    "keep-ingestion": ("keep.ingestion.main",),
+    "keep-processor": ("keep.processor.main",),
+    "keep-correlation": ("keep.correlation.main",),
+    "keep-indexer": ("keep.search.main",),
 }
 
 
@@ -46,17 +48,18 @@ class Boundary(importlib.abc.MetaPathFinder):
 
 def main():
     owners = ownership()
-    if len(sys.argv) == 2:
-        selected = sys.argv[1]
+    if len(sys.argv) == 3:
+        selected, name = sys.argv[1:]
         sys.meta_path.insert(0, Boundary(selected, owners))
-        module = importlib.import_module(ENTRYPOINTS[selected])
+        module = importlib.import_module(name)
         if hasattr(module, "app"):
             module.app.openapi()
-        print(selected, "independent imports passed")
+        print(selected, name, "independent imports passed")
     else:
-        for selected in ENTRYPOINTS:
-            subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), selected], check=True)
-        print(json.dumps({"owned_modules": len(owners), "independent_services": len(ENTRYPOINTS)}))
+        pairs = [(selected, name) for selected, names in ENTRYPOINTS.items() for name in names]
+        for pair in pairs:
+            subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), *pair], check=True)
+        print(json.dumps({"owned_modules": len(owners), "independent_services": len(pairs)}))
 
 
 if __name__ == "__main__":

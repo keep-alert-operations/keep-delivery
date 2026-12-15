@@ -196,6 +196,7 @@ base variable below must be real values you selected.
 ```bash
 docker build --secret id=github_token,env=KEEP_REPOSITORIES_TOKEN \
   --build-arg PYTHON_BASE_IMAGE="$PYTHON_BASE_IMAGE" \
+  --build-arg KEEP_SERVICE_VERSION="$(git -C ../keep-api rev-parse --short=12 HEAD)" \
   -t "$BUILD_REGISTRY/keep-api:$RELEASE" ../keep-api
 docker build --build-arg KONG_BASE_IMAGE="$KONG_BASE_IMAGE" \
   -f ../keep-ingestion/kong/Dockerfile \

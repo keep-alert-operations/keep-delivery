@@ -33,13 +33,16 @@ No company infrastructure or production deployment was changed.
    After the first manual directory refresh (private qualification step 4), render
    `directory-refresh.template.json`: the daily refresh CronJob (REV-75, see
    [Daily directory refresh](#daily-directory-refresh-rev-75) below).
+   Where the assistant is on, render `assistant-review.template.json` last (REV-82, see
+   [Assistant review service](#assistant-review-service-rev-82) below).
 6. Render `network.template.json` separately for each workload. Supply actual
    ingress peers/ports and egress rules, including required DNS and approved
    service endpoints. No allow-all network rule is supplied. Configure company
    ingress routing and TLS with the platform team: `/auth` and product `/api`
    paths reach Product API through the frontend proxy, native v1 reaches the
    public ingestion service, and only Kong reaches the private mTLS service.
-   Keep PostgreSQL must also admit `app: keep-directory-refresh`.
+   Keep PostgreSQL must also admit `app: keep-directory-refresh` and
+   `app: keep-assistant-review`.
 7. Validate rendered resources against the installed API (`oc apply --dry-run=server`)
    before applying them to nonproduction. Exercise the private qualification
    checklist and keep unsupported application capability gates closed.
@@ -103,8 +106,8 @@ secrets: Keep never logs or shows them. Both SDKs send the key as
 `Authorization: Bearer`, so the endpoint or its gateway must accept that header. When
 the endpoint uses a company CA, mount it with `BINDING_SECRET` and set
 `KEEP_ASSISTANT_CA_FILE` to that file. A missing or unusable value leaves the assistant
-off with one start-up warning naming the setting. Apply migration 0072 before the
-Product API. The Product API must reach the endpoint through network policy and egress
+off with one start-up warning naming the setting. Apply migrations 0072 and 0073 before
+the Product API. The Product API must reach the endpoint through network policy and egress
 (`EGRESS_RULES`). Before enabling it in production, the operating teams qualify the
 endpoint's capacity (SC 23).
 
@@ -118,15 +121,103 @@ Ask the gateway team for two route treatments, or long assistant turns fail visi
 Chat retention is the operating team's job; Keep never deletes chats (assistant 9). Chats
 whose last activity is older than 30 days are already hidden from users. Grant the
 NOLOGIN role `keep_assistant_retention` (created by migration 0072) to the login that
-runs retention, and run, as that role, for example daily:
+runs retention, and to no login of Keep's own, and run, as that role, for example daily:
 
 ```sql
 SET ROLE keep_assistant_retention;
 DELETE FROM assistant_chats WHERE updated_at < now() - interval '30 days';
 ```
 
-Deleting a chat deletes its messages and proposals; the history its approved changes
-wrote stays. The role can only read and delete assistant chats, messages and proposals.
+Deleting a chat deletes its messages, proposals and review mark; the history its approved
+changes wrote, the problems found in it and what was learned from it stay. The role can only read and delete assistant chats, messages and proposals.
+
+## Assistant review service (REV-82)
+
+`assistant-review.template.json` renders one Deployment, `keep-assistant-review`. It runs
+`python -m keep.assistant.review` from the Product API image all the time: it goes over
+finished assistant chats, lists what the assistant got wrong under Administration,
+Assistant, and learns how each user works
+([Keep assistant 13 to 15](https://github.com/keep-alert-operations/keep-design/blob/main/specs/spec-assistant.md#14-review-service-rev-82),
+[worker scope 7](https://github.com/keep-alert-operations/keep-design/blob/main/specs/spec-worker-scope.md#7-assistant-review-service)).
+It serves no route and needs only PostgreSQL and the model endpoint.
+
+**Before the first start**, measure the model that serves the assistant: run
+[the quality evaluation](../../qualification/assistant-learning/README.md) against it. If
+it fails its rule, leave the service at zero replicas. Everything else keeps working.
+
+**Order.** Migration 0073, the Product API, the frontend, then this service. The panel
+tells users that Keep reviews their chats, so it must be live before the first review.
+Only messages sent after the service's first start with a usable model endpoint are ever
+reviewed, and a chat is reviewed 15 minutes after its last activity.
+
+- **Its own login.** 0073 creates the NOLOGIN role `keep_assistant_review`, which reads the
+  chats of every tenant and can't change or delete them. Create a login for this service
+  alone and set its password with `\password`:
+
+  ```sql
+  CREATE ROLE keep_assistant_review_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  GRANT keep_assistant_review TO keep_assistant_review_login;
+  ```
+
+  Never grant the role to the Product API's or a worker's login. The service holds at most
+  two connections; a rollout doubles that for a moment.
+- **`CONFIG_SECRET`** holds only `KEEP_ENVIRONMENT`, `KEEP_DEPLOYMENT_EPOCH`,
+  `KEEP_DATABASE_URL` with that login, and the same `KEEP_ASSISTANT_*` values as the Product
+  API. No wrapping key, Kafka, Elasticsearch, Redis, ADAPI or operator setting belongs in it.
+  `BINDING_SECRET` mounts the company CA of the endpoint, when there is one. With the
+  assistant off, the service is up and ready and does nothing.
+- **Network.** It accepts connections only on `METRICS_PORT` (9464), and only from the
+  metrics collector. It needs egress to DNS, Keep PostgreSQL and the model endpoint. Render
+  `network.template.json` with `WORKLOAD_NAME=keep-assistant-review`, the collector as
+  `INGRESS_PEERS` and, for example, these rules with your addresses:
+
+  ```json
+  INGRESS_PORTS=[{"protocol":"TCP","port":9464}]
+  EGRESS_RULES=[
+    {"to":[{"podSelector":{"matchLabels":{"app":"REQUIRED_POSTGRES_LABEL"}}}],"ports":[{"protocol":"TCP","port":5432}]},
+    {"to":[{"ipBlock":{"cidr":"REQUIRED_MODEL_ENDPOINT/32"}}],"ports":[{"protocol":"TCP","port":443}]},
+    {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"openshift-dns"}}}],"ports":[{"protocol":"UDP","port":5353},{"protocol":"TCP","port":5353}]}
+  ]
+  ```
+
+  Without a collector, use the platform's deny-all ingress policy for the label: a rule
+  with no `from` admits every source. Keep PostgreSQL and the model endpoint must admit
+  `app: keep-assistant-review`.
+- **Stop or start.** `oc scale deployment/keep-assistant-review --replicas=0` stops all
+  reviewing at once; render with `REPLICAS=0` to keep it stopped. Chats, the problems list
+  and what the assistant knows about each user keep working, and the page says that chats
+  aren't being reviewed. Chats wait at most 30 days, then they are no longer reviewed. A
+  review that was cut off is done again.
+- **Roll back.** Stop this service first, then deploy the earlier frontend and Product API.
+  Leave 0073 in place: it changed no existing table.
+
+**What to watch.** It logs as service `api` with the role `assistant-review`.
+
+| Signal | Meaning |
+|---|---|
+| `keep_assistant_oldest_wait_seconds` above 3,600, with `keep_assistant_chats_waiting` growing | Reviews can't keep up, or fail. The page shows its banner after 15 minutes of failures only. |
+| `assistant_review` with outcome `failed` and `assistant_model_unavailable` | The model endpoint refuses or times out. Chats wait, and the service tries again every minute. |
+| `assistant_review` with outcome `given_up` or `malformed_answer` | The model answers in the wrong shape. Those chats aren't reviewed. Run the quality evaluation again. |
+| `keep_assistant_entries_refused_total` rising | Entries still held a name after one rewrite and were dropped. |
+| `keep_assistant_model_seconds` in the Product API, before and after the start | The service adds one model call at a time to the endpoint that answers users. |
+| The pod restarts, or `worker_capability_unavailable` with this role | It can't reach PostgreSQL, or its login lacks the role. |
+
+**Numbers for BI.** Keep shows no charts. For the trend, count the events: new problems by
+type each week are
+`sum by (reason) (increase(keep_events_total{event="assistant_problem",outcome="new"}[7d]))`;
+`outcome` is also `seen`, `came_back`, `fixed`, `dismissed` or `reopened`. `assistant_memory`
+counts what is learned, remembered, forgotten and expired, by area. `keep_assistant_problems`
+is the size of the list now, by status and type. The tables `assistant_problems`,
+`assistant_problem_sightings` and `assistant_problem_changes` hold the same without any
+message text; a report that reads them needs its own read-only login.
+
+**Photographing the list.** Picture view is made for a photo that leaves the private
+network. Keep checks every entry for names, but it can't recognise an ordinary word that a
+user typed as a name, or a secret made of ordinary words. **Read every page before you
+photograph it**, and dismiss an entry that shouldn't leave. Mark an entry fixed only when
+the fix runs in this installation: marked earlier, it comes back with the next chat. The
+picture names the build from `KEEP_SERVICE_VERSION`, which the Product API image gets as a
+build argument ([image builds](private-test-deployment.md)).
 
 ## Daily directory refresh (REV-75)
 

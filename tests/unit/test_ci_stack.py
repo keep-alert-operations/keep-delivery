@@ -41,6 +41,31 @@ def test_workers_match_the_windows_launcher(ci):
     assert ci.WORKERS == {role: (pairs[role], ports[role]) for role in pairs}
 
 
+def test_only_the_review_service_signs_in_with_the_review_login(ci, monkeypatch):
+    """Requirements: REV-82; worker scope 7 (its own login, two connections)."""
+    urls = {
+        "KEEP_LOCAL_WORKER_DATABASE_URL": "worker",
+        "KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL": "review",
+    }
+    started = {}
+    stack = ci.Stack()
+    monkeypatch.setattr(stack, "settings", lambda: urls)
+    monkeypatch.setattr(stack, "save", lambda *a: None)
+    monkeypatch.setattr(stack, "helper", lambda *a, **k: None)
+    monkeypatch.setattr(stack, "check_alive", lambda: None)
+    monkeypatch.setattr(
+        stack, "spawn", lambda role, args, *, env, folder: started.update({role: env}) or {"Id": 1}
+    )
+    stack.workers()
+    logins = {
+        role: (env["KEEP_DATABASE_URL"], env["KEEP_POOL_SIZE"]) for role, env in started.items()
+    }
+    assert logins.pop("assistant_review") == ("review", "2")
+    assert set(logins) == {"source", "indexer", "correlation"}
+    assert set(logins.values()) == {("worker", "1")}
+    assert urls.keys() <= set(re.findall(r"\$env:(\w+)", launcher("local-runtime.ps1")))
+
+
 def test_apis_ui_and_directory_match_the_windows_launcher(ci):
     text = launcher("local-identity.ps1")
     apis = {

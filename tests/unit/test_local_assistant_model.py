@@ -1,13 +1,14 @@
 """The local fake model speaks both assistant APIs through Keep's own model clients.
 
-Requirements: REV-79, REV-80; assistant 4 and 11 (the local endpoint for both providers);
-plan A19 (fixture for the local journey).
+Requirements: REV-79, REV-80, REV-82; assistant 4, 11, 13 and 14 (the local endpoint for both
+providers, for the panel and the review service).
 """
 
 import asyncio
 import json
 import sys
 import threading
+from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -19,6 +20,7 @@ sys.path.insert(0, str(SCRIPTS))
 import local_assistant_model  # noqa: E402
 
 assistant = pytest.importorskip("keep.assistant.providers")
+from keep.assistant import habits, memory, problems  # noqa: E402
 from keep.assistant.selection import NOTHING_SELECTED  # noqa: E402
 from keep.config import AssistantEndpoint  # noqa: E402
 
@@ -144,6 +146,70 @@ def test_failure_phrases_reach_the_client_as_model_failures(fake, provider):
     for phrase in ("fake:down", "fake:malformed"):
         with pytest.raises(assistant.ModelUnavailable):
             asyncio.run(turn(provider, fake, f"please {phrase}"))
+
+
+SAID = "My services are payments-api and checkout-api. How many alerts are firing?"
+
+
+def said(seq, text, chat="a"):
+    row = {"id": uuid4(), "chat_id": chat, "seq": seq, "role": "user", "text": text}
+    return {**row, "body": {"text": text}, "created_at": datetime(2026, 12, 15, 9, seq, tzinfo=UTC)}
+
+
+def review_call(base, system, question, tool):
+    """The one answer of a review service call, as keep.assistant.review asks for it."""
+    (reply, *_) = asyncio.run(
+        turn("openai", base, question, [tool], {tool["name"]: lambda args: result(tool["name"], 1)})
+    )
+    (answer,) = reply.tool_calls
+    assert answer.name == tool["name"]
+    return answer.arguments
+
+
+def test_the_review_service_gets_a_problem_and_a_learned_word(fake):
+    """Requirements: REV-82; assistant 14. Read by the service's own code, so the local
+    journey can show both on the page and in the panel."""
+    rows = [
+        said(0, SAID + " fake:wrong"),
+        said(2, "That's not it.\nfake:down"),
+        said(4, "fake:wrong"),
+    ]
+    chat, labels = problems.transcript(rows, [], 2, rows[-1]["created_at"])
+
+    def report(listed):
+        question = problems.question(chat, listed)
+        answer = review_call(fake, problems.PROMPT, question, problems.REPORT)
+        found = problems.entries(answer, "problems", problems.Found)
+        return problems.accepted(found, labels, 2, {row["number"] for row in listed})
+
+    (new,) = report([])
+    assert (new.number, new.messages) == (None, [rows[2]])
+    assert all(new.texts.values())
+    row = {"number": 7, "state": "fixed", "type": new.type, **new.texts}
+    assert [found.number for found in report([row])] == [7]
+
+    question, labels = habits.question([said(0, SAID), said(0, "Hello", "b"), said(2, SAID, "b")])
+    answer = review_call(fake, habits.PROMPT, question, habits.REPORT)
+    ((habit, chats),) = habits.accepted(habits.read(answer), labels)
+    assert (habit.word, habit.names) == ("My services", ["payments-api", "checkout-api"])
+    assert chats == {"a", "b"}
+
+
+def test_asking_to_remember_saves_the_word(fake):
+    """Requirements: REV-82; assistant 13."""
+    asked = "Remember that my services are payments-api and checkout-api"
+    tools = [tool.spec() for tool in (memory.REMEMBER, memory.FORGET)]
+    saved, done = asyncio.run(
+        turn("anthropic", fake, asked, tools, {"remember": lambda args: result("remember", 1)})
+    )
+    (call,) = saved.tool_calls
+    given = memory.RememberArgs.model_validate(call.arguments)
+    assert (given.word, given.names) == ("my services", ["payments-api", "checkout-api"])
+    assert given.request in asked and not done.tool_calls
+    answer = review_call(
+        fake, memory.CHECK_PROMPT, memory.check_messages(asked)[0]["text"], memory.VERDICT
+    )
+    assert answer == {"remember": True, "forget": False}
 
 
 def test_unknown_requests_get_help_and_paths_404(fake):

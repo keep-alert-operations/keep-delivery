@@ -65,6 +65,7 @@ WORKERS = {
     "source": ("keep.processor.main", "59103"),
     "indexer": ("keep.search.main", "59104"),
     "correlation": ("keep.correlation.main", "59105"),
+    "assistant_review": ("keep.assistant.review", "59106"),
 }
 APIS = {
     "Api": ("keep.main:create_app", "58000", "59101"),
@@ -564,18 +565,17 @@ class Stack:
     def workers(self) -> None:
         records = []
         for role, (module, metrics) in WORKERS.items():
-            record = self.spawn(
-                role,
-                [str(self.python), "-m", module],
-                env=self.environment(
-                    worker=True,
-                    extra={
-                        "KEEP_WORKER_HEALTH_PATH": str(LOCAL / f"runtime/{role}.health.json"),
-                        "KEEP_METRICS_PORT": metrics,
-                    },
-                ),
-                folder="runtime",
+            env = self.environment(
+                worker=True,
+                extra={
+                    "KEEP_WORKER_HEALTH_PATH": str(LOCAL / f"runtime/{role}.health.json"),
+                    "KEEP_METRICS_PORT": metrics,
+                },
             )
+            if role == "assistant_review":  # its own login and pool, as in local-runtime.ps1
+                env["KEEP_DATABASE_URL"] = env["KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL"]
+                env["KEEP_POOL_SIZE"] = "2"
+            record = self.spawn(role, [str(self.python), "-m", module], env=env, folder="runtime")
             records.append({**record, "WorkerId": record["Id"]})
         self.save("runtime/workers.json", records)
         self.helper("scripts/local_runtime.py", "wait-workers", env=self.environment(worker=True))

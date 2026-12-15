@@ -204,6 +204,7 @@ for name in api ingestion processor correlation indexer migrations; do
   docker build \
     --build-arg "BUILDKIT_SYNTAX=$SYNTAX" \
     --build-arg "PYTHON_BASE_IMAGE=$PYTHON_BASE" \
+    --build-arg "KEEP_SERVICE_VERSION=$(git -C "../keep-$name" rev-parse --short=12 HEAD)" \
     --secret "id=apt_sources,src=$PRIVATE/debian.sources" \
     --secret "id=build_ca,src=$PRIVATE/build-ca.pem" \
     --secret "id=build_environment,src=$PRIVATE/build.env" \
@@ -225,6 +226,9 @@ docker build \
 docker push "$REGISTRY/keep-frontend:$TAG"
 ```
 
+`KEEP_SERVICE_VERSION` names the build in the logs and in the assistant's Picture view
+(REV-82). Only the API image reads it today; Docker warns that the others didn't use it.
+
 Authenticate the builder to Artifactory through its normal credential store.
 Use no password CLI flags. Record the destination digest of each push.
 Preserve `.keep-internal-build.json` receipts and staged lock hashes with the
@@ -242,7 +246,8 @@ Build the remaining wrappers with mirrored digests, also supplying
 | Optional k6 | `qualification/load-test/Dockerfile` / `qualification/load-test` | `K6_IMAGE` |
 
 Do not build Kafka, Elasticsearch or Grafana images for this environment.
-The API image also runs explicit identity publication and operator proof tools;
+The API image also runs explicit identity publication, operator proof tools and the
+assistant's review service;
 the indexer image also runs the search bootstrap Job. Domain/contracts are
 libraries resolved into images, not additional Deployments.
 
