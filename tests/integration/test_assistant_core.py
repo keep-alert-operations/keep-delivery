@@ -1387,13 +1387,14 @@ def test_chat_list_window_and_final_cards(keep, tenant):
 
 
 def test_keep_never_deletes_assistant_rows():
-    """Requirements: REV-79; assistant 9 (A16: no route, query or job deletes chats)."""
+    """Requirements: REV-79, REV-82; assistant 9 (A16: no route, query or job deletes
+    chats). What the assistant knows about a user is the one thing it deletes (13)."""
     import keep.assistant
 
     root = Path(keep.assistant.__file__).parent
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8").lower()
-        assert "delete from assistant" not in text, path
+        assert "delete from assistant" not in text.replace("delete from assistant_memory ", ""), path
     api = root.parent
     for path in api.rglob("*.py"):
         text = path.read_text(encoding="utf-8").lower()
