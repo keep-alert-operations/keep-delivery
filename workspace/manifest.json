@@ -12,35 +12,35 @@
     },
     "keep-migrations": {
       "url": "https://github.com/keep-alert-operations/keep-migrations.git",
-      "revision": "0b8f9cb2282cdec7715f597b5ba50ad813267d48"
+      "revision": "1af16703d0460e4211c0a6ca51db455eb885ee5f"
     },
     "keep-api": {
       "url": "https://github.com/keep-alert-operations/keep-api.git",
-      "revision": "d9455ee6ff75773565737b048287228563e2706e"
+      "revision": "a17d9f0809679c0a6a702f00ada429bd6bead77e"
     },
     "keep-ingestion": {
       "url": "https://github.com/keep-alert-operations/keep-ingestion.git",
-      "revision": "a72b037b1be04c5daae587f8c443583b04c9f36d"
+      "revision": "ad0eb9bc37c8a6bab4b0381fdd625b8e3d07b234"
     },
     "keep-processor": {
       "url": "https://github.com/keep-alert-operations/keep-processor.git",
-      "revision": "436724c793526d0c6308861dfcb991c6794336c9"
+      "revision": "4d5d44be32c7f3c9f91ced9e4dfb871fc81914e9"
     },
     "keep-correlation": {
       "url": "https://github.com/keep-alert-operations/keep-correlation.git",
-      "revision": "3c839b174a5532b00a2ee4e9a7a4e098e0cbc27b"
+      "revision": "38fdfd17f4e1e93afd6085a12b8d5ed6baa711e2"
     },
     "keep-indexer": {
       "url": "https://github.com/keep-alert-operations/keep-indexer.git",
-      "revision": "2c15d36564faab3bf50a62e9129ff0cff662fd98"
+      "revision": "bbaf3a021d9c21baf81e20b5b9c14ebc6e7c1eba"
     },
     "keep-frontend": {
       "url": "https://github.com/keep-alert-operations/keep-frontend.git",
-      "revision": "8b7b75a880f2efda0f15e093816a642e9511df0d"
+      "revision": "06972c11d0630345636cf33d928946bdc3af0ab4"
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
-      "revision": "294dea9f0432a76ecdc8509bf15fc887dc2172dc"
+      "revision": "a040648dfa7ef4aab13716f93227989b82cf5c02"
     },
     "keep-delivery": {
       "url": "https://github.com/keep-alert-operations/keep-delivery.git",
