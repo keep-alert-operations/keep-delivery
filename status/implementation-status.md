@@ -7,8 +7,12 @@ goes over finished assistant chats. It lists what the assistant got wrong for gl
 admins (Administration, Assistant, with Picture view for photographing) and learns how each
 user works. Users see and remove what is known about them in the panel, and the assistant
 remembers, changes or forgets something only when they ask for it. Migration 0073, its own
-database role, login and deployment. Built on `feat/assistant-learning` in seven
-repositories; the four other services only re-pin keep-domain. Not merged or deployed.
+database role, login and deployment. Merged on 2026-12-15: design #59 `a040648`, migrations
+#21 `1af1670`, domain #38 `49b0b48`, api #41 `a17d9f0`, contracts #27 `fb72d0c`, frontend #63
+`06972c1` and delivery #91 `344d932`; ingestion #31 `ad0eb9b`, processor #30 `4d5d44b`,
+correlation #29 `38fdfd1` and indexer #34 `bbaf3a0` only re-pin keep-domain. This repository
+pins the merge commits, and keep-domain and keep-contracts at the revisions their consumers
+pin. Not deployed.
 
 - Executed on 2026-12-15 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
   - keep-migrations: 56 tests pass; 0073 also runs on an empty database, and a missing role
@@ -35,12 +39,10 @@ repositories; the four other services only re-pin keep-domain. Not merged or dep
   2 users; "my services" was learned from 2 chats; "remember" showed its receipt with Undo;
   a person who isn't a super admin got 403; a problem marked fixed came back after the next
   chat that showed it.
-- Smoke on GitHub, run `02358998-21e5-4b27-9fa5-65b517573b92`
-  ([job](https://github.com/keep-alert-operations/keep-delivery/actions/runs/49614212506)):
-  S1 to S4 pass, `stack_includes_change: yes`. It ran the final source with main's pin files,
-  because the runner can't install commits that aren't pushed; the review service started
-  there with its own login and stayed idle, because the assistant is off on the runner. A run
-  with the new pins follows the push.
+- Smoke on GitHub with every REV-82 pin, run `1522b5bf-5aef-4a29-a772-356b0efd3927`
+  ([job](https://github.com/keep-alert-operations/keep-delivery/actions/runs/49617126143)):
+  S1 to S4 pass, `stack_includes_change: yes`. The merge commits hold exactly the files it
+  tested.
 - Two independent reviewers found 16 problems: 13 were fixed, 2 in part and 1 was left. An
   independent verification of A1 to A17 then found two unmet criteria, fixed since: names
   made of ordinary words ("web-server-01") reached the list, and a long model name made
