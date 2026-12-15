@@ -1,5 +1,5 @@
 # ruff: noqa: F811 -- shared synthetic authenticated fixture
-"""Requirements: REV-82; assistant 5, 13, 14 and 15.
+"""Requirements: REV-82; REV-83; assistant 5, 13, 14 and 15.
 
 What the assistant learns, on real PostgreSQL: the memory a user asks for, its receipts,
 Undo and Clear everything through the Product API (as ``keep_api``), and the review
@@ -27,6 +27,8 @@ from test_product import browser  # noqa: F401
 pytestmark = pytest.mark.integration
 
 ASK = "Remember that prod means payments-eu"
+MADRID = {"what": "word", "word": "prod", "meaning": "the Madrid site"}
+LASSIE = "call me lassie from now on"
 
 
 def calls(*requested):
@@ -40,8 +42,9 @@ def remember(request, **fact):
     return calls(("remember", {"request": request, **fact}))
 
 
-def verdict(remember=False, forget=False):
-    return calls(("verdict", {"remember": remember, "forget": forget}))
+def verdict(remember=False, forget=False, **stated):
+    """What the message asks for, and the choices it states (REV-83)."""
+    return calls(("verdict", {"remember": remember, "forget": forget, **stated}))
 
 
 @pytest.fixture
@@ -72,7 +75,9 @@ def tell(keep, chat=None, text=ASK, **fact):
     """The user asks to remember one thing: (chat, message id, receipt)."""
     fact = fact or {"what": "word", "word": "prod", "meaning": "payments-eu"}
     chat = chat or keep.chat()
-    _, stream = keep.send(chat, text, remember(text, **fact), verdict(remember=True), say(""))
+    stated = {name: fact[name] for name in ("hours", "length") if name in fact}
+    asked = verdict(remember=True, **stated)
+    _, stream = keep.send(chat, text, remember(text, **fact), asked, say(""))
     assert "error" not in stream, stream
     return chat, *receipt(stream)
 
@@ -209,11 +214,11 @@ def test_clear_everything_leaves_no_value_behind_also_with_a_turn_running(known)
         "Remember that tonight means 20 to 6",
         what="word",
         word="tonight",
-        meaning="20:00 to 06:00",
+        meaning="20 to 6",
     )
     assert known.post(f"/memory/{items(known)[1]['id']}/forget").status_code == 200
     bodies, receipts = stored(known)
-    assert "payments-eu" in bodies and "20:00" in bodies
+    assert "payments-eu" in bodies and "20 to 6" in bodies
     assert "payments-eu" not in receipts and "prod" not in receipts
 
     def cleared_meanwhile():
@@ -236,7 +241,7 @@ def test_clear_everything_leaves_no_value_behind_also_with_a_turn_running(known)
         ).fetchone()
     assert left["n"] == 0  # forgotten keys too
     bodies, _ = stored(known)
-    for value in ("payments-eu", "20:00", "umbers first"):
+    for value in ("payments-eu", "20 to 6", "umbers first"):
         assert value not in bodies, value
     assert "Nothing is firing." in bodies  # the chats stay
     # An old receipt can't bring a cleared value back.
@@ -250,6 +255,142 @@ def test_clear_everything_leaves_no_value_behind_also_with_a_turn_running(known)
     assert names(known) == ["“prod”: payments-eu"]
 
 
+def note(keep, text, chat=None, **more):
+    """The user asks to keep a note in these words: (chat, message id, receipt)."""
+    return tell(keep, chat, text, what="note", note=text, **more)
+
+
+def notes_in_prompt(keep):
+    """The notes the last model call was given."""
+    system = keep.model.calls[-1]["system"]
+    if "what_they_asked_you_to_remember" not in system:
+        return []
+    data = json.loads(system.split("\n")[-1])
+    return [entry["note"] for entry in data["what_they_asked_you_to_remember"]]
+
+
+def test_a_note_is_kept_listed_and_read_in_every_later_chat(known):
+    """Requirements: REV-83; assistant 13; plan A1 and behavior 4."""
+    _, first_id, first = note(known, LASSIE)
+    assert (first["action"], first["name"] + first["text"]) == ("remembered", f"“{LASSIE}”")
+    tell(known)
+    assert [(item["area"], item["name"]) for item in items(known)] == [
+        ("words", "“prod”"),
+        ("notes", f"“{LASSIE}”"),
+    ]
+    _, stream = known.ask("What is firing?", say("Nothing, lassie."))
+    assert notes_in_prompt(known) == [LASSIE] and "step" not in stream
+
+    # Other words for the same thing change the note, and its Undo brings the old ones back.
+    _, second_id, second = note(known, "Call me Max instead", replaces=LASSIE)
+    assert second["action"] == "changed"
+    assert names(known)[1:] == ["“Call me Max instead”"]
+    assert undo(known, first_id, first).status_code == 409
+    assert undo(known, second_id, second).status_code == 200
+    assert names(known)[1:] == [f"“{LASSIE}”"]
+
+
+def test_a_forgotten_note_leaves_none_of_its_words(known):
+    """Requirements: REV-83; assistant 13; plan A8."""
+
+    def in_memory():
+        with known.db.transaction() as conn:
+            found = conn.execute(
+                "SELECT to_jsonb(m) AS row FROM assistant_memory m WHERE principal_id=%s",
+                (known.me,),
+            ).fetchall()
+        return len(found), "lassie" in json.dumps([row["row"] for row in found])
+
+    chat, _, _ = note(known, LASSIE)
+    assert in_memory() == (1, True)
+    request = "Stop calling me lassie"
+    _, stream = known.send(
+        chat,
+        request,
+        calls(("forget", {"request": request, "what": "note", "note": LASSIE})),
+        verdict(forget=True),
+        say("Done."),
+    )
+    message_id, block = receipt(stream)
+    assert block["action"] == "forgotten" and in_memory() == (1, False)
+    known.ask("What is firing?", say("Nothing."))
+    assert notes_in_prompt(known) == []
+    assert undo(known, message_id, block).status_code == 200
+    assert names(known) == [f"“{LASSIE}”"]
+    assert "lassie" in stored(known)[0]
+    assert known.post("/memory/clear").status_code == 200
+    assert in_memory() == (0, False)
+    assert not any("lassie" in text for text in stored(known))
+
+
+def test_at_most_ten_notes_are_kept(known):
+    """Requirements: REV-83; assistant 13; plan A7."""
+    for number in range(9):
+        note(known, f"Remember note {number}")
+
+    # Another chat takes the last place while this one is still answering.
+    def taken_meanwhile():
+        with known.db.transaction(known.tenant) as conn:
+            conn.execute("SET LOCAL ROLE keep_api")
+            conn.execute(
+                "INSERT INTO assistant_memory(id,tenant_id,principal_id,area,key,value,source,"
+                "last_used_at,created_at,updated_at)"
+                " VALUES(%s,%s,%s,'notes','other','{\"note\": \"note 9\"}','told',now(),now(),now())",
+                (uuid4(), known.tenant, known.me),
+            )
+        return say("Saved.")
+
+    chat = known.chat()
+    fact = {"what": "note", "note": LASSIE}
+    _, stream = known.send(
+        chat, LASSIE, remember(LASSIE, **fact), verdict(remember=True), taken_meanwhile
+    )
+    _, late = receipt(stream)
+    assert late["action"] == "not_saved" and "10 notes" in late["text"]
+    assert len(items(known)) == 10
+    # One may still take the place of another, and other things have their own room.
+    _, _, changed = note(known, "Remember it is Max", chat, replaces="Remember note 3")
+    assert changed["action"] == "changed"
+    tell(known)
+    assert len(items(known)) == 11
+
+    request = "Forget note 4"
+    _, stream = known.send(
+        chat,
+        request,
+        calls(("forget", {"request": request, "what": "note", "note": "Remember note 4"})),
+        verdict(forget=True),
+        say("Done."),
+    )
+    forgotten = receipt(stream)
+    note(known, LASSIE, chat)
+    # Undo brings back what was there, also above ten; a new note then has to wait.
+    assert undo(known, *forgotten).status_code == 200
+    assert len([item for item in items(known) if item["area"] == "notes"]) == 11
+    more = "Remember one more"
+    _, stream = known.send(
+        chat, more, remember(more, what="note", note=more), verdict(remember=True), say("Full.")
+    )
+    assert not [b for b in stream["message"]["message"]["blocks"] if b["kind"] == "memory"]
+    assert len([item for item in items(known) if item["area"] == "notes"]) == 11
+
+
+def test_names_an_earlier_reply_showed_can_be_remembered(known):
+    """Requirements: REV-83; assistant 13; plan A4. The stored reply, not the tool's result."""
+    chat, _ = known.ask("Which services have alerts?", say("payments-api and ledger-db."))
+    text = "Remember these as my services"
+    fact = {"what": "word", "word": "my services"}
+
+    def asked(*shown):
+        call = remember(text, **fact, names=list(shown))
+        known.send(chat, text, call, verdict(remember=True, names_shown=True), say("Done."))
+
+    asked("payments-api", "legacy-db")
+    assert items(known) == []
+    asked("payments-api", "ledger-db")
+    assert names(known) == ["“my services”: payments-api and ledger-db"]
+
+
 def test_nobody_else_and_no_other_tenant_gets_any_of_it(known, tenant):
     """Requirements: REV-82; assistant 13; plan A12."""
     _, message_id, block = tell(known)
@@ -259,9 +400,8 @@ def test_nobody_else_and_no_other_tenant_gets_any_of_it(known, tenant):
     # A viewer is offered the memory tools, and what they say there stays there.
     chat = known.chat(tenant)
     text = "Remember that prod means the Madrid site"
-    fact = {"what": "word", "word": "prod", "meaning": "the Madrid site"}
     _, stream = known.send(
-        chat, text, remember(text, **fact), verdict(remember=True), say(""), tenant=tenant
+        chat, text, remember(text, **MADRID), verdict(remember=True), say(""), tenant=tenant
     )
     assert receipt(stream)[1]["action"] == "remembered"
     assert names(known, tenant) == ["“prod”: the Madrid site"]
@@ -663,7 +803,7 @@ def learned_prod(chats=2):
 
 def test_told_beats_learned_and_forgotten_is_not_learned_again(known, reviewer):
     """Requirements: REV-82; assistant 13 and 14; plan A12."""
-    tell(known, what="word", word="prod", meaning="the Madrid site")
+    tell(known, text="Remember that prod means the Madrid site", **MADRID)
     reviewer.sql("TRUNCATE assistant_chats CASCADE")
     prod_chats(known, reviewer)
     reviewer.run(report(), learned_prod())

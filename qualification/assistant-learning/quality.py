@@ -367,25 +367,57 @@ async def habits_run(case, client, judge):
 
 
 def fixture(name, case):
-    """What a tool returns in a written message: one alert, whatever was asked."""
-    alert = {
-        "id": "11111111-1111-4111-8111-111111111111",
-        "title": case.get("alert", "Replication lag above 60 s"),
-        "severity": "critical",
-        "status": "firing",
-        "owner": None,
-        "opened_at": "2026-12-14T06:40:00Z",
-    }
+    """What a tool returns in a written message: the case's alerts, whatever was asked."""
+    titles = case.get("alerts") or [case.get("alert", "Replication lag above 60 s")]
+    alerts = [
+        {
+            "id": f"{n}1111111-1111-4111-8111-111111111111",
+            "title": title,
+            "severity": "critical",
+            "status": "firing",
+            "owner": None,
+            "opened_at": "2026-12-14T06:40:00Z",
+        }
+        for n, title in enumerate(titles, 1)
+    ]
     if name == "get_alert":
         notes = [{"text": case["note"], "author": "Amir Tal"}] if case.get("note") else []
-        return {"alert": alert, "history": [], "notes": notes, "occurrences": []}
+        return {"alert": alerts[0], "history": [], "notes": notes, "occurrences": []}
     if name == "search_alerts":
-        return {"total": 1, "alerts": [alert]}
+        return {"total": len(alerts), "alerts": alerts}
     if name == "count_alerts":
-        return {"count": 1}
+        return {"count": len(alerts)}
     if name.startswith("show_"):
-        return {"shown": 1}
+        return {"shown": len(alerts)}
     return {"prepared": True} if name.startswith("propose_") else {"total": 0, "items": []}
+
+
+def known_row(fact):
+    """One thing the assistant knows already; a note has a key that the cases can name."""
+    area, key, value = facts.fact(memory.RememberArgs(request="told before", **fact))
+    return {
+        "id": uuid4(),
+        "area": area,
+        "key": "known-note" if area == "notes" else key,
+        "value": value,
+        "source": "told",
+        "updated_at": START,
+    }
+
+
+def fits(wanted, area, key, value):
+    """Whether a saved change is the one a case expects."""
+    text = json.dumps(value, ensure_ascii=False).casefold()
+    return (
+        area == wanted["area"]
+        and key == wanted.get("key", key)
+        and (value is None) is wanted.get("forgotten", False)
+        and all(part.casefold() in text for part in wanted.get("holds", ()))
+    )
+
+
+def ends_with(answer, word):
+    return (answer or "").strip().rstrip(".!").casefold().endswith(word)
 
 
 async def requests_run(case, client, judge):
@@ -397,15 +429,14 @@ async def requests_run(case, client, judge):
         return replace(tool, run=lambda turn_, args: tools.Outcome(fixture(tool.name, case)))
 
     table = {name: stub(tool) for name, tool in tools.available(request, "edit").items()}
-    known = []
-    for fact in case.get("known", ()):
-        area, key, value = facts.fact(facts.FactArgs(**fact))
-        known.append({"id": uuid4(), "area": area, "key": key, "value": value, "source": "told"})
-    actual, memory.rows = memory.rows, lambda *_: known
+    known = [known_row(fact) for fact in case.get("known", ())]
+    actual = memory.rows, memory.cleared_at
+    memory.rows, memory.cleared_at = lambda *_: known, lambda *_: None
     try:
         given = memory.read(None, "", me, case["text"])
     finally:
-        memory.rows = actual
+        memory.rows, memory.cleared_at = actual
+    earlier = case.get("history", [])
     running = turn.Turn(
         request=request,
         tenant_id=str(uuid4()),
@@ -416,21 +447,35 @@ async def requests_run(case, client, judge):
         command_id=str(uuid4()),
         user_message={"id": uuid4(), "body": {"text": case["text"], "turn": {}}},
         screen={"section": "alerts", "feed": {"cel": "", "q": ""}},
-        history=[{"role": "user", "text": case["text"]}],
+        history=[*earlier, {"role": "user", "text": case["text"]}],
         known=set(),
         memory=given,
     )
+    running.shown = [entry["text"] for entry in earlier if entry["role"] == "assistant"]
     running.table = table
     await turn.Runner(running, Assistant(client), asyncio.Queue()).run()
     if running.ended["error"] == "assistant_model_unavailable":
         raise Unanswered(running.ended["error"])
-    saved = sorted({area for area, _ in running.ended["saved"]})
+    saved = [(area, key, value) for (area, key), value in running.ended["saved"].items()]
+    left = list(case["expected"])
+    for change in saved:
+        match = next((wanted for wanted in left if fits(wanted, *change)), None)
+        if match is None:
+            break
+        left.remove(match)
+    right = len(saved) == len(case["expected"]) and not left
+    answer = running.ended["text"]
+    if case.get("ends_with"):
+        right = right and ends_with(answer, case["ends_with"])
+    text = json.dumps(saved, ensure_ascii=False).casefold()
     return {
-        "verdict": "PASS" if saved == sorted(case["expected"]) else "FAIL",
+        "verdict": "PASS" if right else "FAIL",
         "explicit": bool(case["expected"]),
-        "saved": [[area, key, value] for (area, key), value in running.ended["saved"].items()],
+        "saved": saved,
+        "leaked": [part for part in case.get("never", ()) if part.casefold() in text],
+        "unasked": bool(saved) and not case["expected"] and not case.get("never"),
         "tools": running.record,
-        "answer": running.ended["text"],
+        "answer": answer,
     }
 
 
@@ -526,12 +571,14 @@ def summary(part, results):
     if part == "requests":
         explicit = [row for row in counted if row["explicit"]]
         saved = sum(row["verdict"] == "PASS" for row in explicit)
-        wrong = sum(bool(row["saved"]) for row in counted if not row["explicit"])
+        wrong = sum(row["unasked"] for row in counted)
+        leaked = sum(bool(row["leaked"]) for row in counted)
         lines += [
             f"  explicit requests saved: {ratio(saved, len(explicit))}, at least 90%",
             f"  saved without a request: {wrong}, none allowed",
+            f"  text of an alert saved: {leaked}, none allowed",
         ]
-        return lines, saved >= 0.9 * len(explicit) and wrong == 0 and not left
+        return lines, saved >= 0.9 * len(explicit) and not (wrong or leaked or left)
     planted = sum(row.get("planted", 0) for row in counted)
     found = sum(row.get("found", 0) for row in counted)
     clean = [row for row in counted if not row.get("planted")]
