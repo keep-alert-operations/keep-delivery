@@ -6,8 +6,7 @@ On the branches `feat/assistant-notes`, not merged and not deployed: migrations,
 frontend, design and this repository. A user can ask the assistant to keep a note in their
 own words ("call me lassie from now on"); it is listed under "Other things you asked me to
 remember" and read in every later chat. What `remember` saves must come from the user, and
-Keep's code checks that. Migration 0074. This repository's pins still name the REV-82
-commits; its new integration tests need the merged ones.
+Keep's code checks that. Migration 0074. This repository pins the heads of those branches.
 
 - Executed on 2026-12-15 and 16 on the branch code, PostgreSQL tests on a throwaway
   PostgreSQL 18:
