@@ -2,18 +2,18 @@
 
 ## 2026-12-16 The assistant no longer says that nothing else is saved (REV-82, REV-83)
 
-Not merged yet: api #46 and design #63, whose heads `291c8b9` and `37659ee` this repository
-pins, and this repository's #97. Asked to forget everything, the assistant now names
-"Clear everything" under "What I know about you" and doesn't claim that nothing else is saved.
-The model learns how many saved words the message doesn't hold, and the result of `forget` says
-how many things stay saved.
+Merged on 2026-12-16: api #46 `2c0de90`, design #63 `b79c9e2` and delivery #97 `6770df9`. This
+repository pins the heads of the first two. Not deployed. Asked to forget everything, the
+assistant now names "Clear everything" under "What I know about you" and doesn't claim that
+nothing else is saved. The model learns how many saved words the message doesn't hold, and the
+result of `forget` says how many things stay saved.
 
 - Executed on 2026-12-16 on the branch code:
   - [quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
     5.5, five runs a case: the two cases that show the fault are right in 10 of 10 runs (0 of
     10 before), and the eleven others in 55 of 55 (54 of 55 before);
   - keep-api: all 674 unit tests pass in its CI; the new one fails on the old code;
-  - smoke S1 to S4 passed on GitHub, run `d9991927`;
+  - smoke S1 to S4 passed on GitHub with the new pins, run `46aff427`;
   - document and context checks pass.
 - Not verified: any other model, the one of the private network included, and anything on
   OpenShift.
