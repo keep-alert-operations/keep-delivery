@@ -118,7 +118,8 @@ Ask the gateway team for two route treatments, or long assistant turns fail visi
   A turn lasts at most 90 seconds and sends a ping every 15 seconds.
 - `POST /api/tenants/*/assistant/proposals/*/approve` needs a 60-second timeout.
 
-Chat retention is the operating team's job; Keep never deletes chats (assistant 9). Chats
+Chat retention is the operating team's job; Keep deletes a chat only when its user does
+(REV-84, assistant 9). Chats
 whose last activity is older than 30 days are already hidden from users. Grant the
 NOLOGIN role `keep_assistant_retention` (created by migration 0072) to the login that
 runs retention, and to no login of Keep's own, and run, as that role, for example daily:
@@ -128,8 +129,9 @@ SET ROLE keep_assistant_retention;
 DELETE FROM assistant_chats WHERE updated_at < now() - interval '30 days';
 ```
 
-Deleting a chat deletes its messages, proposals and review mark; the history its approved
-changes wrote, the problems found in it and what was learned from it stay. The role can only read and delete assistant chats, messages and proposals.
+Deleting a chat, by its user or by this statement, deletes its messages, proposals and
+review mark; the history its approved changes wrote, the problems found in it, what was
+learned from it and the command receipts of its change cards stay. The role can only read and delete assistant chats, messages and proposals.
 
 ## Assistant review service (REV-82)
 
