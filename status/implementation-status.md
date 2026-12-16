@@ -1,9 +1,34 @@
 # Implementation status
 
+## 2026-12-16 Users rename and delete their chats (REV-84)
+
+Merged on 2026-12-16: design #62 `f0a3e23`, migrations #23 `8cb4f17` (README only),
+contracts #28 `8a8dd14` and api #44 `ed09e09`. The frontend and this repository are on the
+branches `feat/assistant-chat-actions`. Not deployed. Each chat in "Your chats" has a menu
+with Rename and Delete chat. Deleting is permanent and removes the chat's messages, change
+cards and review mark; approved changes, their history and what Keep knows about the user
+stay. It is refused while a change of the chat is being applied. No migration.
+
+- Executed on 2026-12-16 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
+  - here: the 112 tests of `test_assistant_*.py` pass; the approve and delete race test fails
+    without the lock on the cards;
+  - keep-api: 671 unit tests pass; keep-contracts: 73 tests pass;
+  - keep-frontend: the 27 tests of `assistant-panel.spec.ts` pass on `f3efc08`, and the other
+    61 assistant and alert table tests on `4a1cecb`; type check and formatting pass;
+  - smoke S1 to S4 on GitHub passed with all branches, before the pins were moved
+    (run `457d872d-e03e-4e6a-9884-4f47f1d95201`);
+  - document, context, contract and boundary checks pass.
+- A walk-through in Chrome against the real API with a scripted model, in light, dark and at
+  a phone's width, on the first version of the panel. An independent verification and two
+  review rounds then found narrow problems in the panel and none in the API; all are fixed.
+- Not verified: the walk-through again on the final panel, and anything on OpenShift.
+- Known and not changed: names made only of blank-looking letters are accepted, a joined
+  emoji is saved as two, and the name box stops at 30 emoji although 60 are allowed.
+
 ## 2026-12-16 A pressed button teaches only its label (REV-83)
 
-On the branches `fix/habits-button-label`, not merged and not deployed: api `e8771ac`,
-design `dd7fccf` and this repository, which pins both. The review service's habits call took
+Merged on 2026-12-16: design #61 `78d3929`, api #43 `d1bb407` and delivery #94 `c47b432`.
+Not deployed. The review service's habits call took
 the hidden text of a suggested reply as the user's own words; now such a message counts as
 its button's label, and only buttons offered before the message count. No migration.
 
