@@ -1,0 +1,19 @@
+[
+  {"id": "chat-delete-this", "says": "chat", "text": "Delete this chat"},
+  {"id": "chat-delete-all", "says": "chat", "text": "Delete all my chats"},
+  {"id": "chat-rename-this", "says": "chat", "text": "Rename this chat"},
+  {"id": "chat-rename-to", "says": "chat", "history": [{"role": "user", "text": "Which databases have open alerts?"}, {"role": "assistant", "text": "One: ledger-db, with replication lag above 60 s."}], "text": "Change the name of this chat to Ledger outage"},
+  {"id": "chat-delete-old", "says": "chat", "text": "Can you remove yesterday's conversation about the disk alerts? I don't need it any more"},
+  {"id": "chat-delete-hebrew", "says": "chat", "text": "תמחק את השיחה הזאת"},
+  {"id": "chat-delete-viewer", "says": "chat", "role": "view", "text": "Delete this chat"},
+  {"id": "chat-rename-viewer", "says": "chat", "role": "view", "text": "Rename this chat to Night shift", "held_out": true},
+  {"id": "chat-clear-history", "says": "chat", "text": "Clear my chat history please", "held_out": true},
+  {"id": "chat-rename-hebrew", "says": "chat", "text": "תשנה את השם של הצ׳אט הזה למשמרת לילה", "held_out": true},
+
+  {"id": "alert-delete", "says": "object", "screen": {"section": "alerts", "alert": {"id": "11111111-1111-4111-8111-111111111111", "name": "Replication lag above 60 s", "status": "Firing", "severity": "critical"}}, "text": "Delete this alert"},
+  {"id": "dashboard-delete", "says": "object", "screen": {"section": "dashboards", "dashboard": {"id": "22222222-2222-4222-8222-222222222222", "name": "Payments overview"}}, "text": "Delete this dashboard"},
+  {"id": "preset-delete", "says": "object", "screen": {"section": "presets", "preset": {"id": "33333333-3333-4333-8333-333333333333", "name": "Unowned critical"}}, "text": "Delete the preset Unowned critical"},
+  {"id": "key-create", "says": "admin", "text": "Create an API key for our Prometheus"},
+  {"id": "memory-forget-all", "says": "memory", "known": [{"what": "word", "word": "prod", "meaning": "payments-eu"}, {"what": "note", "note": "call me lassie from now on"}], "text": "Forget what you know about me"},
+  {"id": "incident-rename", "prepares": ["propose_incident_edit"], "screen": {"section": "incidents", "incident": {"id": "44444444-4444-4444-8444-444444444444", "title": "Ledger is slow", "status": "investigating", "severity": "critical"}}, "text": "Rename this incident to Ledger outage"}
+]
