@@ -13,10 +13,10 @@ stay. It is refused while a change of the chat is being applied. No migration.
   - here: the 112 tests of `test_assistant_*.py` pass; the approve and delete race test fails
     without the lock on the cards;
   - keep-api: 671 unit tests pass; keep-contracts: 73 tests pass;
-  - keep-frontend: the 27 tests of `assistant-panel.spec.ts` pass on `f3efc08`, and the other
-    61 assistant and alert table tests on `4a1cecb`; type check and formatting pass;
-  - smoke S1 to S4 on GitHub passed with all branches, before the pins were moved
-    (run `457d872d-e03e-4e6a-9884-4f47f1d95201`);
+  - keep-frontend: the 88 assistant and alert table browser tests pass; type check and
+    formatting pass;
+  - smoke S1 to S4 on GitHub passed with the pins moved and everything else from `main`
+    (run `abee5f3e-b14d-462c-aab5-7d2db2be4b0f`);
   - document, context, contract and boundary checks pass.
 - A walk-through in Chrome against the real API with a scripted model, in light, dark and at
   a phone's width, on the first version of the panel. An independent verification and two
