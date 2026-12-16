@@ -3,8 +3,7 @@
 ## 2026-12-16 The assistant no longer says that nothing else is saved (REV-82, REV-83)
 
 Not merged yet: api #46 and design #63, whose heads `291c8b9` and `37659ee` this repository
-pins, and this repository's branch `fix/assistant-forget-everything`. The api and this
-repository's branch stand on top of those of the next section. Asked to forget everything, the assistant now names
+pins, and this repository's #97. Asked to forget everything, the assistant now names
 "Clear everything" under "What I know about you" and doesn't claim that nothing else is saved.
 The model learns how many saved words the message doesn't hold, and the result of `forget` says
 how many things stay saved.
@@ -13,9 +12,7 @@ how many things stay saved.
   - [quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
     5.5, five runs a case: the two cases that show the fault are right in 10 of 10 runs (0 of
     10 before), and the eleven others in 55 of 55 (54 of 55 before);
-  - keep-api: 673 of its 674 unit tests pass in one run on the laptop. The other compiles alert
-    filters, not assistant code; it passed when its file ran alone, with and without the
-    change. The new test fails on the old code;
+  - keep-api: all 674 unit tests pass in its CI; the new one fails on the old code;
   - smoke S1 to S4 passed on GitHub, run `d9991927`;
   - document and context checks pass.
 - Not verified: any other model, the one of the private network included, and anything on
@@ -23,10 +20,10 @@ how many things stay saved.
 
 ## 2026-12-16 The assistant says where to delete or rename a chat (REV-84)
 
-Not merged yet: api #45, whose head `974de18` is part of the pinned api #46, and this
-repository's #96 from the branch `fix/assistant-chat-requests`. Asked to delete or rename a chat, the assistant now says
-that it can't and names the chat's ⋯ menu under "Your chats" in its panel, also to users with
-view access. It still has no tool for either. Only its prompt changed.
+Merged on 2026-12-16: api #45 `ea63256` and delivery #96 `0f6455d`. Not deployed. Asked to
+delete or rename a chat, the assistant now says that it can't and names the chat's ⋯ menu under
+"Your chats" in its panel, also to users with view access. It still has no tool for either.
+Only its prompt changed.
 
 - Executed on 2026-12-16 on the branch code:
   - [quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
@@ -34,14 +31,11 @@ view access. It still has no tool for either. Only its prompt changed.
     and deleting an alert, a dashboard or a preset, creating an API key, "forget what you know
     about me" and renaming an incident are no worse. The 41 requests to remember or forget
     hold on the new prompt;
-  - keep-api: the 287 unit tests of the assistant pass; the new one fails on the old prompt;
+  - keep-api: all 673 unit tests pass in its CI; the new one fails on the old prompt;
+  - smoke S1 to S4 passed on GitHub, run `db44221a`;
   - document and context checks pass.
-- Not verified:
-  - smoke S1 to S4: three runs on GitHub were blocked before the stack started, because
-    Docker Hub refused the image downloads (429);
-  - the other unit tests of keep-api on the laptop, which had about 2 GB of memory free; the
-    CI of its pull request runs them;
-  - any other model, the one of the private network included, and anything on OpenShift.
+- Not verified: any other model, the one of the private network included, and anything on
+  OpenShift.
 - Known and not changed there: asked to forget everything, the assistant often forgets only the
   one note it sees and says that nothing else was saved. The section above has the fix.
 
