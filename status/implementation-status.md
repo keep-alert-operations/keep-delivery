@@ -3,9 +3,9 @@
 ## 2026-12-16 Users rename and delete their chats (REV-84)
 
 Merged on 2026-12-16: design #62 `f0a3e23`, migrations #23 `8cb4f17` (README only),
-contracts #28 `8a8dd14` and api #44 `ed09e09`. The frontend and this repository are on the
-branches `feat/assistant-chat-actions`. Not deployed. Each chat in "Your chats" has a menu
-with Rename and Delete chat. Deleting is permanent and removes the chat's messages, change
+contracts #28 `8a8dd14`, api #44 `ed09e09` and frontend #65 `e7900ec`. This repository
+pins their heads. Not deployed. Each chat in "Your chats" has a menu with Rename and Delete
+chat. Deleting is permanent and removes the chat's messages, change
 cards and review mark; approved changes, their history and what Keep knows about the user
 stay. It is refused while a change of the chat is being applied. No migration.
 
