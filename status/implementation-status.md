@@ -1,5 +1,29 @@
 # Implementation status
 
+## 2026-12-16 The assistant says where to delete or rename a chat (REV-84)
+
+Not merged yet: api #45, whose head `974de18` this repository pins, and this repository's
+branch `fix/assistant-chat-requests`. Asked to delete or rename a chat, the assistant now says
+that it can't and names the chat's ⋯ menu under "Your chats" in its panel, also to users with
+view access. It still has no tool for either. Only its prompt changed.
+
+- Executed on 2026-12-16 on the branch code:
+  - [quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
+    5.5, five runs a case: the 10 chat requests are right in 49 of 50 runs (0 of 50 before),
+    and deleting an alert, a dashboard or a preset, creating an API key, "forget what you know
+    about me" and renaming an incident are no worse. The 41 requests to remember or forget
+    hold on the new prompt;
+  - keep-api: the 287 unit tests of the assistant pass; the new one fails on the old prompt;
+  - document and context checks pass.
+- Not verified:
+  - smoke S1 to S4: three runs on GitHub were blocked before the stack started, because
+    Docker Hub refused the image downloads (429);
+  - the other unit tests of keep-api on the laptop, which had about 2 GB of memory free; the
+    CI of its pull request runs them;
+  - any other model, the one of the private network included, and anything on OpenShift.
+- Known and not changed: asked to forget everything, the assistant often forgets only the one
+  note it sees and says that nothing else was saved.
+
 ## 2026-12-16 Users rename and delete their chats (REV-84)
 
 Merged on 2026-12-16: design #62 `f0a3e23`, migrations #23 `8cb4f17` (README only),

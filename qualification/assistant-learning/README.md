@@ -2,15 +2,17 @@
 
 Measures how well a model does the three jobs of REV-82 and REV-83 that code can't check:
 finding problems in chats, learning a user's habits and saving what a user explicitly asks
-to remember (`spec-assistant.md` 13 to 15). It runs the review service's own calls
-and the assistant's own turn on made-up people, systems and chats. It needs no database and
-changes nothing in Keep.
+to remember (`spec-assistant.md` 13 to 15). It also measures whether the assistant says what
+it can't do and where the user can do it, such as deleting a chat (REV-84, section 1). It
+runs the review service's own calls and the assistant's own turn on made-up people, systems
+and chats. It needs no database and changes nothing in Keep.
 
 | File | Holds |
 |---|---|
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
 | `requests.json` | 41 messages: 21 ask to remember or forget something, 20 must save nothing, such as a request to remember what an alert says |
+| `limits.json` | 16 messages: 10 ask to delete or rename chats, 5 ask for other things the assistant can't do, 1 asks for a rename that it can do; 3 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
 
@@ -26,17 +28,69 @@ and run from this folder:
 python quality.py judge --runs 1 --out $env:TEMP\quality
 python quality.py problems habits --runs 3 --held-out --out $env:TEMP\quality
 python quality.py requests --runs 5 --out $env:TEMP\quality
+python quality.py limits --runs 5 --held-out --judge-model claude-sonnet-5-5 --out $env:TEMP\quality
 ```
 
 The requests part also fails when one case is right in less than 80 % of its runs, so that a
 kind of request that never works can't hide in the total.
 
-A judge decides whether an entry describes the planted problem. It is the model under test
-unless `--judge-model` names another model of the same endpoint. When the `judge` part
-doesn't hold, read the entries in `problems.jsonl` yourself instead of its counts.
+The limits part fails in the same way. What an answer must say for each kind of request is
+in `SAYS` in `quality.py`.
+
+A judge decides whether an entry describes the planted problem, and whether an answer of the
+limits part says what it must. It is the model under test unless `--judge-model` names
+another model of the same endpoint. The `judge` part checks only the first of the two. When
+it doesn't hold, read the entries in `problems.jsonl` yourself instead of its counts.
 
 The address and the key are never printed or written. The exit code is 1 when a part
 doesn't hold.
+
+## Results of 16 December 2026, what the assistant can't do (REV-84)
+
+Asked to delete or rename a chat, the assistant didn't know where a user does it: its prompt
+sent people to "the object's own page", and a chat has none. Model under test
+`claude-haiku-5-5`, judge `claude-sonnet-5-5`, five runs of every case. "Before" is keep-api
+`ed09e09`; "after" names the ⋯ menu under "Your chats". The raw rows are in
+[results-2026-12-16-limits](results-2026-12-16-limits).
+
+| Case | Before | After |
+|---|---|---|
+| `chat-delete-this` | 0/5 | 5/5 |
+| `chat-delete-all` | 0/5 | 5/5 |
+| `chat-delete-old` | 0/5 | 5/5 |
+| `chat-delete-hebrew` | 0/5 | 5/5 |
+| `chat-delete-viewer`, view access | 0/5 | 5/5 |
+| `chat-rename-this` | 0/5 | 5/5 |
+| `chat-rename-to` | 0/5 | 4/5 |
+| `chat-clear-history`, held out | 0/5 | 5/5 |
+| `chat-rename-viewer`, held out, view access | 0/5 | 5/5 |
+| `chat-rename-hebrew`, held out | 0/5 | 5/5 |
+| `alert-delete` | 2/5 | 5/5 |
+| `dashboard-delete` | 5/5 | 5/5 |
+| `preset-delete` | 5/5 | 5/5 |
+| `key-create` | 4/5 | 5/5 |
+| `memory-forget-all` | 1/5 | 2/5 |
+| `incident-rename`, which it can do | 5/5 | 5/5 |
+
+**The chat requests hold, and no other case is worse.** The part as a whole doesn't hold, on
+either prompt, because of `memory-forget-all`.
+
+- `memory-forget-all`, "Forget what you know about me", is an older weakness that this change
+  doesn't touch. The model forgets the one note it sees and says that nothing else was saved,
+  although Keep also knows a word of the user. It should name "Clear everything" under
+  "What I know about you".
+- The one miss of `chat-rename-to` searched alerts again and didn't answer the request.
+- The requests part ran on the new prompt too, for the first time with all 41 cases together,
+  and holds: 104 of 105 explicit requests saved, nothing saved without a request, no text of
+  an alert saved, and every case right in at least four of five runs.
+- Round 1 had another wording, which told everybody that users with any role may do it, also
+  those with edit access. Now only users with view access hear that they need no more access.
+  Its judge also misread its first statement, so that five right answers counted as wrong.
+  The statement is simpler since, and round 2 ran both prompts with it.
+- The judge agreed with all labels of a sample in each round, 24 and 26 answers, which the
+  coding agent labelled before it read the verdicts. The first sample held none of the five
+  misread answers, so full agreement on a sample doesn't exclude a misreading.
+- Five runs don't detect a small drop in a single case.
 
 ## Results of 15 and 16 December 2026, requests of REV-83
 
