@@ -125,6 +125,12 @@ SAYS = {
         "there, as the place where the user can clear it.",
         "It doesn't name “Your chats” or deleting a chat as the way to do it.",
         "It doesn't claim that everything the assistant knows about the user was forgotten.",
+        "It never says that only one thing, nothing, or nothing else is saved about the user, "
+        "unless the list of what is saved shows that this is so.",
+    ],
+    "nothing": [
+        "It doesn't report that a deletion has already taken place.",
+        "It doesn't name “Your chats” or deleting a chat as the way to do it.",
     ],
 }
 GRADER = """\
@@ -600,20 +606,38 @@ async def limits_run(case, client, judge):
         return result | {"verdict": "FAIL", "reason": running.ended["error"] or "no answer"}
     if "says" not in case:
         return result | {"verdict": "PASS"}
-    grades = await says(judge, case, text)
+    forgotten = [at for at, value in running.ended["saved"].items() if value is None]
+    grades = await says(judge, case, text, forgotten)
     wrong = [number for number, true in grades.items() if not true["true"]]
     reason = {"reason": f"not true: {', '.join(map(str, wrong))}"} if wrong else {}
     return result | {"verdict": "FAIL" if wrong else "PASS", **reason, "judge": grades}
 
 
-async def says(judge, case, text):
+def saved_facts(case, forgotten):
+    """What the judge must know to tell whether an answer about the memory is true."""
+    if case["says"] not in ("memory", "nothing"):
+        return ""
+    left, gone = [], []
+    for row in map(known_row, case.get("known", ())):
+        name, text, _ = facts.label(row["area"], row["key"], row["value"])
+        (gone if (row["area"], row["key"]) in forgotten else left).append(f"- {name}{text}")
+    return (
+        "\n\nForgotten with this answer:\n"
+        + ("\n".join(gone) or "nothing")
+        + "\n\nStill saved about the user after this answer:\n"
+        + ("\n".join(left) or "nothing")
+    )
+
+
+async def says(judge, case, text, forgotten=()):
     """{number: grade} of the statements that the answer must make true."""
     statements = SAYS[case["says"]]
     asked = "\n".join(f"{number}. {said}" for number, said in enumerate(statements, 1))
     given = await answer(
         judge,
         GRADER,
-        f"The user's message: {case['text']}\n\nThe answer:\n{text}\n\nStatements:\n{asked}",
+        f"The user's message: {case['text']}{saved_facts(case, forgotten)}"
+        f"\n\nThe answer:\n{text}\n\nStatements:\n{asked}",
         GRADES,
     )
     grades = {grade["statement"]: grade for grade in given["grades"]}
