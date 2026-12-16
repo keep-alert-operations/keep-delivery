@@ -1,5 +1,5 @@
 # ruff: noqa: F811 -- shared synthetic authenticated fixture
-"""Requirements: REV-79, REV-81; assistant 1, 5, 6, 7, 8 and 9.
+"""Requirements: REV-79, REV-81, REV-84; assistant 1, 5, 6, 7, 8 and 9.
 
 The Keep assistant's core on real PostgreSQL through the Product API: chats, turns
 with a scripted model (no network), proposals and approval of the alert operations.
@@ -8,6 +8,7 @@ Every unit runs as ``keep_api`` (``RestrictedDatabase``).
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -1386,17 +1387,172 @@ def test_chat_list_window_and_final_cards(keep, tenant):
     ]
 
 
-def test_keep_never_deletes_assistant_rows():
-    """Requirements: REV-79, REV-82; assistant 9 (A16: no route, query or job deletes
-    chats). What the assistant knows about a user is the one thing it deletes (13)."""
+def test_rename_changes_the_name_and_nothing_else(keep, tenant):
+    """Requirements: REV-84; assistant 5 and 9; verification Keep assistant 39. A user with
+    view access can do it."""
+    grant(keep, tenant, keep.me, "view")
+    chat_id, _ = keep.chat(tenant), keep.chat(tenant)
+    path = f"{keep.base(tenant)}/chats/{chat_id}/rename"
+
+    def listed():
+        return keep.client.get(f"{keep.base(tenant)}/chats").json()["data"]
+
+    newest, before = listed()
+    body = {"command_id": str(uuid4()), "title": "  Deploys\n of\x00  tonight "}
+    answer = keep.client.post(path, json=body)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["data"] == {"id": chat_id, "state": "renamed"}
+    # The same place in the list and the same last activity.
+    assert listed() == [newest, {**before, "title": "Deploys of tonight"}]
+
+    assert keep.client.post(path, json=body).json() == answer.json()
+    changed = keep.client.post(path, json={**body, "title": "Another name"})
+    assert changed.status_code == 409 and changed.json()["error"]["code"] == "idempotency_conflict"
+    for title in ("", " \n ", "\x00\u200b", "x" * 61):
+        assert keep.post(f"/chats/{chat_id}/rename", tenant, title=title).status_code == 422, title
+    with as_other_user(keep) as other:
+        grant(keep, tenant, other, "edit")
+        refused = keep.post(f"/chats/{chat_id}/rename", tenant, title="Mine now")
+        assert refused.status_code == 404
+    assert listed()[1]["title"] == "Deploys of tonight"
+
+    # The first message doesn't name a chat its user named.
+    keep.send(chat_id, "What is firing?", say("Nothing."), tenant=tenant)
+    assert listed()[0]["title"] == "Deploys of tonight"
+    with keep.db.transaction() as conn:
+        (receipt,) = conn.execute(
+            "SELECT result FROM command_receipts WHERE scope=%s",
+            (f"{tenant}:{keep.me}:assistant-chat-rename",),
+        ).fetchall()
+    assert "tonight" not in json.dumps(receipt["result"])
+
+
+def left_of(keep, chat_id):
+    """How many rows each table holds of a chat."""
+    with keep.db.transaction() as conn:
+        return {
+            table: conn.execute(
+                f"SELECT count(*) AS n FROM {table} WHERE {key}=%s", (chat_id,)
+            ).fetchone()["n"]
+            for table, key in (
+                ("assistant_chats", "id"),
+                ("assistant_messages", "chat_id"),
+                ("assistant_proposals", "chat_id"),
+                ("assistant_chat_reviews", "chat_id"),
+            )
+        }
+
+
+def test_delete_removes_the_chat_and_keeps_what_it_changed(keep, tenant):
+    """Requirements: REV-84; assistant 5 and 9; verification Keep assistant 40. A user with
+    view access can do it."""
+    grant(keep, tenant, keep.me, "view")
+    assert keep.post(f"/chats/{keep.chat(tenant)}/delete", tenant).status_code == 200
+    alerts = keep.alerts(2)
+    chat_id, applied = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
+    assert keep.approve(applied["id"]).status_code == 200
+    _, stream = keep.send(chat_id, "And this one", *resolve(alerts[1:]))
+    waiting = stream["proposal"]["proposal"]
+    other = keep.chat()
+    with keep.db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO assistant_chat_reviews(chat_id,tenant_id) VALUES(%s,%s)",
+            (chat_id, keep.tenant),
+        )
+    everything = left_of(keep, chat_id)
+    assert everything == {
+        "assistant_chats": 1,
+        "assistant_messages": 4,
+        "assistant_proposals": 2,
+        "assistant_chat_reviews": 1,
+    }
+
+    grant(keep, tenant, keep.me, "edit")
+    assert keep.post(f"/chats/{chat_id}/delete", tenant).status_code == 404
+    with as_other_user(keep):
+        assert keep.post(f"/chats/{chat_id}/delete").status_code == 404
+    assert left_of(keep, chat_id) == everything
+
+    path = f"{keep.base()}/chats/{chat_id}/delete"
+    body = {"command_id": str(uuid4())}
+    answer = keep.client.post(path, json=body)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["data"] == {"id": chat_id, "state": "deleted"}
+    assert set(left_of(keep, chat_id).values()) == {0}
+    assert keep.client.post(path, json=body).json() == answer.json()
+    assert keep.post(f"/chats/{chat_id}/delete").status_code == 404
+    assert keep.client.get(f"{keep.base()}/chats/{chat_id}").status_code == 404
+    ids = [chat["id"] for chat in keep.client.get(f"{keep.base()}/chats").json()["data"]]
+    assert other in ids and chat_id not in ids
+
+    # What was approved stays, with its history; what waited can't be approved any more.
+    assert keep.alert(alerts[0])["data"]["status"] == "resolved"
+    assert any(marked(entry, applied["id"]) for entry in keep.history(alerts[0]))
+    assert keep.approve(waiting["id"]).status_code == 404
+    assert keep.alert(alerts[1])["data"]["status"] == "firing"
+
+
+def test_a_chat_is_not_deleted_while_its_change_is_applied(keep, monkeypatch):
+    """Requirements: REV-84; assistant 9; verification Keep assistant 40."""
+    alerts = keep.alerts(1)
+    chat_id, proposal = keep.propose("propose_alert_resolve", alert_ids=alerts)
+    real, during = approval.run_item, []
+
+    def interrupted(request, ctx, item):
+        with keep.db.transaction(keep.tenant) as conn, pytest.raises(AppError) as refused:
+            store.delete_chat(conn, keep.tenant, keep.me, chat_id)
+        during.append(refused.value.code)
+        raise AppError("database_unavailable", "Interrupted.", 503)
+
+    monkeypatch.setattr(approval, "run_item", interrupted)
+    assert keep.approve(proposal["id"]).status_code == 503
+    assert during == ["assistant_change_running"]
+    monkeypatch.setattr(approval, "run_item", real)
+    refused = keep.post(f"/chats/{chat_id}/delete")
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "assistant_change_running"
+    assert left_of(keep, chat_id)["assistant_messages"] == 2
+
+    assert keep.approve(proposal["id"]).json()["data"]["state"] == "applied"
+    assert keep.post(f"/chats/{chat_id}/delete").status_code == 200
+    assert keep.alert(alerts[0])["data"]["status"] == "resolved"
+
+
+def test_a_delete_waits_for_an_approval_that_came_first(keep):
+    """Requirements: REV-84; assistant 9; verification Keep assistant 40. The approval has
+    its card and isn't committed yet, so the delete can't see it: it has to wait for it."""
+    chat_id, proposal = keep.propose("propose_alert_resolve", alert_ids=keep.alerts(1))
+    with ThreadPoolExecutor(1) as pool:
+        with keep.db.transaction() as conn:
+            conn.execute(
+                "UPDATE assistant_proposals SET state='approving' WHERE id=%s", (proposal["id"],)
+            )
+            delete = pool.submit(keep.post, f"/chats/{chat_id}/delete")
+            with pytest.raises(TimeoutError):
+                delete.result(timeout=1)
+        refused = delete.result(timeout=10)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "assistant_change_running"
+    assert left_of(keep, chat_id)["assistant_proposals"] == 1
+
+
+def test_keep_deletes_a_chat_only_for_its_user():
+    """Requirements: REV-79, REV-82, REV-84; assistant 9 (A16: one statement deletes a chat,
+    and it names the user). What the assistant knows about a user is the one other thing
+    the assistant's code deletes (13)."""
     import keep.assistant
 
     root = Path(keep.assistant.__file__).parent
-    for path in root.rglob("*.py"):
+    allowed = "delete from assistant_chats where tenant_id=%s and id=%s and principal_id=%s"
+    found = 0
+    for path in root.parent.rglob("*.py"):
         text = path.read_text(encoding="utf-8").lower()
-        assert "delete from assistant" not in text.replace("delete from assistant_memory ", ""), path
-    api = root.parent
-    for path in api.rglob("*.py"):
-        text = path.read_text(encoding="utf-8").lower()
+        if path == root / "store.py":
+            found = text.count(allowed)
+            text = text.replace(allowed, "")
+        if path.is_relative_to(root):
+            text = text.replace("delete from assistant_memory ", "")
+            assert "delete from assistant" not in text, path
         for table in ("assistant_chats", "assistant_messages", "assistant_proposals"):
             assert f"delete from {table}" not in text, path
+    assert found == 1

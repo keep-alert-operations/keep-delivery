@@ -1,5 +1,5 @@
 # ruff: noqa: F811 -- shared synthetic authenticated fixture
-"""Requirements: REV-82; REV-83; assistant 5, 13, 14 and 15.
+"""Requirements: REV-82; REV-83; REV-84; assistant 5, 9, 13, 14 and 15.
 
 What the assistant learns, on real PostgreSQL: the memory a user asks for, its receipts,
 Undo and Clear everything through the Product API (as ``keep_api``), and the review
@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from keep.assistant import memory, problem_routes, review, turn
+from keep.assistant import memory, problem_routes, review, store, turn
 from keep.assistant.providers import ModelUnavailable
 from keep.worker_health import WorkerHealth
 from test_assistant_core import Keep, as_other_user, browser_settings, grant, keep, say  # noqa: F401
@@ -186,6 +186,43 @@ def test_a_stopped_or_failed_turn_remembers_nothing(known):
     )
     assert stream["error"]["code"] == "assistant_model_unavailable"
     assert items(known) == []
+
+
+def deleted_meanwhile(keep, chat, reply):
+    """``reply``, after the user deleted the chat while the model was writing it."""
+
+    def answer():
+        with keep.db.transaction(keep.tenant) as conn:
+            conn.execute("SET LOCAL ROLE keep_api")
+            store.delete_chat(conn, keep.tenant, keep.me, chat)
+        return reply
+
+    return answer
+
+
+def test_a_chat_deleted_while_it_is_answered_stores_and_remembers_nothing(known):
+    """Requirements: REV-84; assistant 9; verification Keep assistant 40."""
+    told, _, _ = tell(known)
+    chat = known.chat()
+    request = "Remember numbers first"
+    _, stream = known.send(
+        chat,
+        request,
+        remember(request, what="detail", detail="numbers first"),
+        verdict(remember=True),
+        deleted_meanwhile(known, chat, say("Saved.")),
+    )
+    assert stream["error"]["code"] == "assistant_failed" and "message" not in stream
+    assert known.client.get(f"{known.base()}/chats/{chat}").status_code == 404
+    with known.db.transaction() as conn:
+        left = conn.execute(
+            "SELECT count(*) AS n FROM assistant_messages WHERE chat_id=%s", (chat,)
+        ).fetchone()
+    assert left["n"] == 0
+    assert names(known) == ["“prod”: payments-eu"]
+    # What was told in a chat stays when that chat goes.
+    assert known.post(f"/chats/{told}/delete").status_code == 200
+    assert names(known) == ["“prod”: payments-eu"]
 
 
 def stored(keep):
@@ -874,6 +911,17 @@ def test_a_habit_needs_two_chats_of_the_user(known, reviewer):
     # And the next message uses it.
     _, stream = known.ask("What is firing in prod?", say("Nothing."))
     assert stream["step"]["detail"] == "“prod” means payments-eu"
+
+
+def test_a_chat_deleted_during_its_review_leaves_nothing(known, reviewer):
+    """Requirements: REV-84; assistant 9 and 14; verification Keep assistant 40."""
+    finished(known, reviewer, "Alerts in prod, I mean payments-eu")
+    assert reviewer.run(report()) == "reviewed"
+    chat = finished(known, reviewer, "Anything in prod?")
+    found = learn(PROD | {"messages": ["C1M1", "C2M1"]})
+    assert reviewer.run(report(NEW), deleted_meanwhile(known, chat, found)) == "lost"
+    assert reviewer.problems() == [] and items(known) == []
+    assert reviewer.run() is None
 
 
 def test_a_pressed_button_teaches_only_its_label(known, reviewer):
