@@ -8,6 +8,7 @@ Every unit runs as ``keep_api`` (``RestrictedDatabase``).
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -1443,7 +1444,10 @@ def left_of(keep, chat_id):
 
 
 def test_delete_removes_the_chat_and_keeps_what_it_changed(keep, tenant):
-    """Requirements: REV-84; assistant 5 and 9; verification Keep assistant 40."""
+    """Requirements: REV-84; assistant 5 and 9; verification Keep assistant 40. A user with
+    view access can do it."""
+    grant(keep, tenant, keep.me, "view")
+    assert keep.post(f"/chats/{keep.chat(tenant)}/delete", tenant).status_code == 200
     alerts = keep.alerts(2)
     chat_id, applied = keep.propose("propose_alert_resolve", alert_ids=alerts[:1])
     assert keep.approve(applied["id"]).status_code == 200
@@ -1512,6 +1516,24 @@ def test_a_chat_is_not_deleted_while_its_change_is_applied(keep, monkeypatch):
     assert keep.approve(proposal["id"]).json()["data"]["state"] == "applied"
     assert keep.post(f"/chats/{chat_id}/delete").status_code == 200
     assert keep.alert(alerts[0])["data"]["status"] == "resolved"
+
+
+def test_a_delete_waits_for_an_approval_that_came_first(keep):
+    """Requirements: REV-84; assistant 9; verification Keep assistant 40. The approval has
+    its card and isn't committed yet, so the delete can't see it: it has to wait for it."""
+    chat_id, proposal = keep.propose("propose_alert_resolve", alert_ids=keep.alerts(1))
+    with ThreadPoolExecutor(1) as pool:
+        with keep.db.transaction() as conn:
+            conn.execute(
+                "UPDATE assistant_proposals SET state='approving' WHERE id=%s", (proposal["id"],)
+            )
+            delete = pool.submit(keep.post, f"/chats/{chat_id}/delete")
+            with pytest.raises(TimeoutError):
+                delete.result(timeout=1)
+        refused = delete.result(timeout=10)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "assistant_change_running"
+    assert left_of(keep, chat_id)["assistant_proposals"] == 1
 
 
 def test_keep_deletes_a_chat_only_for_its_user():
