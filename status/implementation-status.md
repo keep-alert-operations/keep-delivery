@@ -4,10 +4,11 @@
 
 Merged on 2026-12-16: design #62 `f0a3e23`, migrations #23 `8cb4f17` (README only),
 contracts #28 `8a8dd14`, api #44 `ed09e09` and frontend #65 `e7900ec`. This repository
-pins their heads. Not deployed. Each chat in "Your chats" has a menu with Rename and Delete
-chat. Deleting is permanent and removes the chat's messages, change
-cards and review mark; approved changes, their history and what Keep knows about the user
-stay. It is refused while a change of the chat is being applied. No migration.
+pins their heads, except migrations, where only the README changed. Not deployed. Each chat
+in "Your chats" has a menu with Rename and Delete chat. Deleting is permanent and removes
+the chat's messages, change cards and review mark; approved changes, their history and what
+Keep knows about the user stay. It is refused while a change of the chat is being applied.
+No migration.
 
 - Executed on 2026-12-16 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
   - here: the 112 tests of `test_assistant_*.py` pass; the approve and delete race test fails
