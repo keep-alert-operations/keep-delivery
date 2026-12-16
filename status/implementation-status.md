@@ -1,12 +1,33 @@
 # Implementation status
 
+## 2026-12-16 A pressed button teaches only its label (REV-83)
+
+On the branches `fix/habits-button-label`, not merged and not deployed: api `e8771ac`,
+design `dd7fccf` and this repository, which pins both. The review service's habits call took
+the hidden text of a suggested reply as the user's own words; now such a message counts as
+its button's label, and only buttons offered before the message count. No migration.
+
+- Executed on 2026-12-16 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
+  - `test_a_pressed_button_teaches_only_its_label` fails on api `0c82727`, where
+    "“my services”: evil-db" is learned, and passes on the branch;
+  - keep-api: 676 tests pass and 11 are skipped; here: the 119 tests of the assistant pass;
+  - smoke S1 to S4 on GitHub passed with both changes, before the pins were moved
+    (run `f6c05573-eb37-4d68-bd96-8adb2af522e0`);
+  - document and context checks pass.
+- Not verified: a real model, and anything on OpenShift.
+- Known and not changed: the problems call still reads the hidden text as the user's message,
+  next to the button with its label; and `remember` also counts a button that was offered
+  after the user typed the same words.
+
 ## 2026-12-16 The assistant remembers anything the user asks for (REV-83)
 
-On the branches `feat/assistant-notes`, not merged and not deployed: migrations, api,
-frontend, design and this repository. A user can ask the assistant to keep a note in their
+Merged on 2026-12-16: design #60 `1c52e93`, migrations #22 `24192b0`, api #42 `0c82727`,
+frontend #64 `c37985f` and delivery #93 `50324a8`. Not deployed. A user can ask the
+assistant to keep a note in their
 own words ("call me lassie from now on"); it is listed under "Other things you asked me to
 remember" and read in every later chat. What `remember` saves must come from the user, and
-Keep's code checks that. Migration 0074. This repository pins the heads of those branches.
+Keep's code checks that. Migration 0074. This repository pins the heads of the merged
+migrations and frontend branches.
 
 - Executed on 2026-12-15 and 16 on the branch code, PostgreSQL tests on a throwaway
   PostgreSQL 18:
