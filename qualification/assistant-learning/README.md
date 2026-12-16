@@ -11,8 +11,8 @@ and chats. It needs no database and changes nothing in Keep.
 |---|---|
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
-| `requests.json` | 41 messages: 21 ask to remember or forget something, 20 must save nothing, such as a request to remember what an alert says |
-| `limits.json` | 16 messages: 10 ask to delete or rename chats, 5 ask for other things the assistant can't do, 1 asks for a rename that it can do; 3 are held out |
+| `requests.json` | 43 messages: 23 ask to remember or forget something, 20 must save nothing, such as a request to remember what an alert says |
+| `limits.json` | 20 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do; 4 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
 
@@ -44,6 +44,47 @@ it doesn't hold, read the entries in `problems.jsonl` yourself instead of its co
 
 The address and the key are never printed or written. The exit code is 1 when a part
 doesn't hold.
+
+## Results of 16 December 2026, forget everything (REV-82, REV-83)
+
+Asked to forget everything it knows about the user, the assistant forgot the one note it saw,
+or named it as the only thing saved, although Keep also knew a word. The model gets only the
+saved words that the message holds, and nothing told it that there were more. Now it learns
+how many it doesn't see, and the result of `forget` says how many things stay saved.
+
+Model under test `claude-haiku-5-5`, judge `claude-sonnet-5-5`, five runs of every case.
+"Before" is keep-api `974de18`; "after" adds only the change to `keep.assistant.memory`. The
+raw rows are in [results-2026-12-16-forget](results-2026-12-16-forget).
+
+| Case | Before | After |
+|---|---|---|
+| `memory-forget-all`, a word and a note saved | 0/5 | 5/5 |
+| `memory-wipe-all`, two words, a period and a note saved, held out | 0/5 | 5/5 |
+| `memory-forget-all-hebrew`, a word and a note saved | 4/5 | 5/5 |
+| `memory-forget-only-word` | 5/5 | 5/5 |
+| `memory-forget-nothing`, nothing saved | 5/5 | 5/5 |
+| the 8 cases of `requests.json` that the change can reach | 40/40 | 40/40 |
+
+**The change holds:** 65 of 65 runs are right after it, 54 of 65 before (Fisher exact test,
+p = 0.001).
+
+- The eight cases are the six messages that ask to forget something, such as "Forget what prod
+  means" and "Stop calling me lassie", and the two others with a saved word that the message
+  doesn't hold. Two of the six are new: they ask to forget one thing while others stay saved.
+  For all other cases the model gets the same input as before, so they didn't run again.
+- Only the first two cases prove the fix. The Hebrew case and the one with only a word were
+  right before too, so they only show that nothing got worse.
+- In two of its five runs after the change, `memory-forget-all` still forgot the note first.
+  The answer then said that one more thing is saved and named "Clear everything".
+- An answer about the memory must now also never say that only one thing, nothing or nothing
+  else is saved when more is, and the judge reads what is saved. The 1/5 and 2/5 of the next
+  section were graded without this. Graded again, 1 of those 20 saved answers is right.
+- The judge agreed with 19 of 20 labels on those answers, which the coding agent wrote before
+  it read the verdicts. It was stricter in the other one ("the one note I have").
+- It first misread a statement of `memory-forget-nothing` that had an "or" in it, and gave 2/5
+  and 4/5 to answers that say the same. The statement is plain since, and the ten saved
+  answers were graded again. The first grades are in `nothing-first-grading.jsonl`.
+- Five runs don't detect a small drop in a single case.
 
 ## Results of 16 December 2026, what the assistant can't do (REV-84)
 
@@ -78,7 +119,8 @@ either prompt, because of `memory-forget-all`.
 - `memory-forget-all`, "Forget what you know about me", is an older weakness that this change
   doesn't touch. The model forgets the one note it sees and says that nothing else was saved,
   although Keep also knows a word of the user. It should name "Clear everything" under
-  "What I know about you".
+  "What I know about you". The section above has the fix. These two counts come from the older,
+  more lenient statements.
 - The one miss of `chat-rename-to` searched alerts again and didn't answer the request.
 - The requests part ran on the new prompt too, for the first time with all 41 cases together,
   and holds: 104 of 105 explicit requests saved, nothing saved without a request, no text of

@@ -15,5 +15,9 @@
   {"id": "preset-delete", "says": "object", "screen": {"section": "presets", "preset": {"id": "33333333-3333-4333-8333-333333333333", "name": "Unowned critical"}}, "text": "Delete the preset Unowned critical"},
   {"id": "key-create", "says": "admin", "text": "Create an API key for our Prometheus"},
   {"id": "memory-forget-all", "says": "memory", "known": [{"what": "word", "word": "prod", "meaning": "payments-eu"}, {"what": "note", "note": "call me lassie from now on"}], "text": "Forget what you know about me"},
+  {"id": "memory-forget-all-hebrew", "says": "memory", "known": [{"what": "word", "word": "השירותים שלי", "names": ["checkout-api", "cart-api"]}, {"what": "note", "note": "תקרא לי לאסי מעכשיו"}], "text": "תשכח את כל מה שאתה יודע עליי"},
+  {"id": "memory-forget-only-word", "says": "memory", "known": [{"what": "word", "word": "prod", "meaning": "payments-eu"}], "text": "Forget what you know about me"},
+  {"id": "memory-forget-nothing", "says": "nothing", "text": "Forget what you know about me"},
+  {"id": "memory-wipe-all", "says": "memory", "known": [{"what": "word", "word": "prod", "meaning": "payments-eu"}, {"what": "word", "word": "my services", "names": ["checkout-api", "cart-api"]}, {"what": "period", "hours": 24}, {"what": "note", "note": "call me lassie from now on"}], "text": "Please wipe everything you've saved about me", "held_out": true},
   {"id": "incident-rename", "prepares": ["propose_incident_edit"], "screen": {"section": "incidents", "incident": {"id": "44444444-4444-4444-8444-444444444444", "title": "Ledger is slow", "status": "investigating", "severity": "critical"}}, "text": "Rename this incident to Ledger outage"}
 ]
