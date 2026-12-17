@@ -2,12 +2,12 @@
 
 ## 2026-12-17 The assistant names new chats, and the open chat shows its name (REV-84)
 
-Built on 2026-12-17 and open as pull requests, not merged. This repository pins their heads:
-api `beb416c`, frontend `2913758` and design `73f59fc`. Not deployed. The first message of a
-chat starts one small model call beside the answer, which names the chat. It reads that
-message, the screen's label and the number of selected alerts. A name the user gave always
-wins, and without a name in 10 seconds the chat keeps its first message as its name. The
-panel shows the name on a line under its header. No migration.
+Merged on 2026-12-17: design #65 `b01aea1`, api #47 `8ebd56d`, frontend #67 `7bca83b` and
+delivery #100 `c740247`. This repository pins the heads of the first three. Not deployed. The
+first message of a chat starts one small model call beside the answer, which names the chat.
+It reads that message, the screen's label and the number of selected alerts. A name the user
+gave always wins, and without a name in 10 seconds the chat keeps its first message as its
+name. The panel shows the name on a line under its header. No migration.
 
 - Executed on 2026-12-17 on the branch code, PostgreSQL tests on a throwaway PostgreSQL:
   - [names from a real model](../qualification/assistant-learning/README.md), Claude Haiku
@@ -15,11 +15,13 @@ panel shows the name on a line under its header. No migration.
     runs. The first round found that "hi" was named after the screen, and the prompt changed;
   - here: the 80 tests of `test_assistant_core.py` and `test_assistant_learning.py` pass, before
     that last change of the prompt; the new one fails on the old code;
-  - keep-api: the 68 tests of `test_assistant_core.py` pass; the new ones fail on the old code;
+  - keep-api: all 682 unit tests pass in its CI; the new ones fail on the old code;
   - keep-frontend: the 80 assistant browser tests pass with mocked answers, and the new one
     fails on the old code; type check and formatting pass. Screenshots were checked in the
     light theme, and in the dark theme with a long name;
-  - smoke S1 to S4 passed on GitHub before the pins moved, run `c68bce26`.
+  - smoke S1 to S4 passed on GitHub with the new pins, run `245829e1`;
+  - document, contract and boundary checks pass in this repository's CI, and the context check
+    on the merged code.
 - The last round asked the judge only about names it hadn't judged before.
 - Not verified: a real model naming a chat in the running panel, any other model, the one of
   the private network included, and anything on OpenShift.
