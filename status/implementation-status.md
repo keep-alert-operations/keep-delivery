@@ -1,5 +1,22 @@
 # Implementation status
 
+## 2026-12-17 The assistant header's buttons stay on screen on a phone (REV-79)
+
+Merged on 2026-12-17: frontend #69 `c6ff412`. This repository pins that merge. Not deployed. On a
+phone the panel is narrower than 392px, and its header pushed the close button past the edge of
+the screen, in "Your chats" and "What I know about you" entirely. The access chip now goes
+under the title and a long title wraps. No spec change.
+
+- Executed on 2026-12-17 on the branch code:
+  - keep-frontend: the new browser test, at 390px and 320px in the three views with "Admin
+    access", fails on the old code and passes with the fix; the header's positions on a 1280px
+    screen are the same before and after; type check, formatting and the CI build pass;
+  - screenshots were checked at 390px and 320px;
+  - smoke S1 to S4 passed on GitHub, run `d32e4197`;
+  - document and context checks pass.
+- Not verified: a real phone, the rest of the browser suite, and anything on OpenShift.
+- Known: at 320px "What I know about you" wraps to five lines.
+
 ## 2026-12-17 The assistant's copy button shows on hover (REV-79)
 
 Merged on 2026-12-17: design #66 `9eaf592` and frontend #68 `8e9c6dc`. This repository pins

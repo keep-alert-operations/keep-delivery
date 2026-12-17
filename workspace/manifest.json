@@ -36,7 +36,7 @@
     },
     "keep-frontend": {
       "url": "https://github.com/keep-alert-operations/keep-frontend.git",
-      "revision": "8e9c6dc6c3f1dbcc89a2bbec11de347edaa7d442"
+      "revision": "c6ff41233c33fd66bc282e4217e9617fc9e05659"
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
