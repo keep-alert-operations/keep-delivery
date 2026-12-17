@@ -43,6 +43,7 @@ import urllib.request
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import local_v2  # noqa: E402
 import smoke  # noqa: E402
 import smoke_state  # noqa: E402
 
@@ -291,6 +292,12 @@ def write_report(report: dict, local: Path = LOCAL) -> Path:
 # --------------------------------------------------------------------- the stack
 
 
+def listener_ports() -> list[int]:
+    """Every fixed port of the stack, from the constants that start and check it."""
+    started = [port for _, *ports in (*APIS.values(), *WORKERS.values()) for port in ports]
+    return sorted({*local_v2.FIXED_PORTS, *local_v2.PORTS.values(), *map(int, started)})
+
+
 @dataclass
 class Stack:
     python: Path = ROOT / ".venv/bin/python"
@@ -435,6 +442,10 @@ class Stack:
         )
 
     def prepare(self) -> None:
+        # These ports lie in the range the kernel takes outgoing connections' ports from. A
+        # connection that got one would stop the listener that starts later (errno 98).
+        ports = ",".join(map(str, listener_ports()))
+        self.run("sudo", "sysctl", "-w", f"net.ipv4.ip_local_reserved_ports={ports}")
         for folder in ("runtime", "identity", "operators"):
             (LOCAL / folder).mkdir(parents=True, exist_ok=True)
         self.helper("scripts/local_identity.py", "prepare")
