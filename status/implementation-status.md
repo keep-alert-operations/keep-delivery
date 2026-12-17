@@ -1,5 +1,20 @@
 # Implementation status
 
+## 2026-12-18 UI work reads keep-frontend's DESIGN.md and PRODUCT.md
+
+Merged on 2026-12-18: design #68 `2985fd5` and frontend #70 `9d8a7dd`. This repository pins
+both merges. The `ui-appearance` and `ui-behavior` topics now include keep-frontend's
+`DESIGN.md` and `PRODUCT.md` in full, and keep-frontend's AGENTS.md sends an agent to them
+before any change or mock of what users see. Two mocks on 2026-12-15 and 2026-12-16 did not
+look like Keep. Their stylesheet address was the cause, but nothing a teammate's agent reads
+pointed to the design files either. Documents only: nothing to deploy.
+
+- Executed on 2026-12-18 on the branches:
+  - document and context checks pass, and the `appearance-only` and `dashboard-counts`
+    routing cases fail when either file is taken out of the UI topics;
+  - UI plans grow by about 56 KB: `ui-appearance` from 14 to 70 KB, `ui-behavior` from 46
+    to 102 KB.
+- Not verified: no agent has built a mock with the new pointers yet.
 ## 2026-12-18 A runbook for fixing what the assistant reviewer lists (REV-82)
 
 Merged on 2026-12-18: delivery #105 `69bfb4e` and design #67 `6ebd014`. This repository pins
