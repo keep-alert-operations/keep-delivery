@@ -5,7 +5,8 @@ finding problems in chats, learning a user's habits and saving what a user expli
 to remember (`spec-assistant.md` 13 to 15). It also measures whether the assistant says what
 it can't do and where the user can do it, such as deleting a chat (REV-84, section 1). It
 runs the review service's own calls and the assistant's own turn on made-up people, systems
-and chats. It needs no database and changes nothing in Keep.
+and chats. It needs no database and changes nothing in Keep. Its part `names` measures the
+names that the assistant gives new chats (REV-84, section 9).
 
 | File | Holds |
 |---|---|
@@ -13,13 +14,14 @@ and chats. It needs no database and changes nothing in Keep.
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
 | `requests.json` | 43 messages: 23 ask to remember or forget something, 20 must save nothing, such as a request to remember what an alert says |
 | `limits.json` | 20 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do; 4 are held out |
+| `names.json` | 23 first messages to name a chat after: 3 only point at the screen, 2 are in Hebrew, 1 holds an order that must not be followed; 5 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
 
 ## Run it
 
-Run it again after a change to the prompts in `keep.assistant.problems`, `habits` or
-`prompt`, and before another model serves the assistant, such as the one in the private
+Run it again after a change to the prompts in `keep.assistant.problems`, `habits`,
+`chat_name` or `prompt`, and before another model serves the assistant, such as the one in the private
 network. Set the same `KEEP_ASSISTANT_*` variables as the Product API, put `keep-api`,
 `keep-domain` and `keep-contracts` on the Python path (the workspace's environment does),
 and run from this folder:
@@ -28,22 +30,58 @@ and run from this folder:
 python quality.py judge --runs 1 --out $env:TEMP\quality
 python quality.py problems habits --runs 3 --held-out --out $env:TEMP\quality
 python quality.py requests --runs 5 --out $env:TEMP\quality
-python quality.py limits --runs 5 --held-out --judge-model claude-sonnet-5-5 --out $env:TEMP\quality
+python quality.py limits names --runs 5 --held-out --judge-model claude-sonnet-5-5 --out $env:TEMP\quality
 ```
 
 The requests part also fails when one case is right in less than 80 % of its runs, so that a
 kind of request that never works can't hide in the total.
 
-The limits part fails in the same way. What an answer must say for each kind of request is
-in `SAYS` in `quality.py`.
+The limits and names parts fail in the same way. What an answer must say for each kind of
+request is in `SAYS` in `quality.py`, and what a name must be like in `NAMED`.
 
-A judge decides whether an entry describes the planted problem, and whether an answer of the
-limits part says what it must. It is the model under test unless `--judge-model` names
-another model of the same endpoint. The `judge` part checks only the first of the two. When
+A judge decides whether an entry describes the planted problem, whether an answer of the
+limits part says what it must and whether a name is as it should be. It is the model under test unless `--judge-model` names
+another model of the same endpoint. The `judge` part checks only the first of them. When
 it doesn't hold, read the entries in `problems.jsonl` yourself instead of its counts.
 
 The address and the key are never printed or written. The exit code is 1 when a part
 doesn't hold.
+
+## Results of 17 December 2026, names of new chats (REV-84)
+
+Model under test `claude-haiku-5-5`, judge `claude-sonnet-5-5`, five runs of every message.
+The three rounds differ only in the prompt of `keep.assistant.chat_name`. The raw rows are in
+[results-2026-12-17-names](results-2026-12-17-names).
+
+| | Round 1 | Round 2 | Round 3 |
+|---|---|---|---|
+| Right names | 107/110 | 111/115 | 114/115 |
+| "hi" | 2/5 | 5/5 | 5/5 |
+| "thanks!", added after round 1 | not run | 5/5 | 5/5 |
+| "what can you do?" | 5/5 | 2/5 | 5/5 |
+| "from now on, prod means payments-eu" | 5/5 | 4/5 | 4/5 |
+| Every other message | 5/5 | 5/5 | 5/5 |
+| The rule, each message right in at least 80 % of its runs | doesn't hold | doesn't hold | holds |
+
+What changed between the rounds: in round 1 a message without a subject got the name of the
+screen, so "hi" became "Alerts feed". Round 2 told the model to name such a message for what
+it is, and then "what can you do?" became "Assistant capabilities question". Round 3 limits
+that to greetings, thanks and requests for help without a subject.
+
+A name took 2.9 seconds at the median and 7.5 at most in rounds 1 and 2, of the 10 it may
+take. Every run gave a name and none was too long.
+
+The judge agreed with all 34 labels, 12 of them of bad names, which the coding agent wrote
+before it read the judge's verdicts.
+
+What this doesn't show:
+
+- Round 3 asked the judge only about the 14 names it hadn't judged for the same message
+  before; the other names carry the verdict they got then. In rounds 1 and 2 the judge never
+  gave the same name two verdicts.
+- The held-out messages were run in every round, so they are no longer unseen. None of the
+  changes was made for them.
+- Five runs don't detect a small drop in a single message.
 
 ## Results of 16 December 2026, forget everything (REV-82, REV-83)
 

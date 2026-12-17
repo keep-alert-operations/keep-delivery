@@ -26,6 +26,7 @@ that followed it in the same request, like a real model would see them.
 - "remember that my services are payments-api and checkout-api" (any "my ..." with names
   after "is", "are" or "means"; also "from now on"): remembers the word. "forget my
   services" forgets it. The check that the message really asks for it is scripted too.
+- A new chat is named "Fake name: " and the first words of its first message (REV-84).
 - A message containing ``fake:down`` answers HTTP 503, ``fake:slow`` waits 75 seconds
   first (longer than one model call may take), and ``fake:malformed`` answers 200 with
   a body that is not the API's shape. They exercise the panel's failure states.
@@ -217,6 +218,13 @@ def verdict(message):
     return call("verdict", asks, "verdict")
 
 
+def chat_name(question):
+    """The assistant's name for a new chat: not the message, so that a screen shows which of
+    the two it got."""
+    message = question.removeprefix("<message>\n").partition("\n</message>")[0]
+    return call("name_chat", {"name": "Fake name: " + " ".join(message.split()[:4])}, "name")
+
+
 def report_problems(question):
     """The review service's first call: the new messages that say ``fake:wrong``."""
     listed, _, chat = question.partition("\n\nThe chat.")
@@ -244,6 +252,7 @@ def report_habits(question):
 
 SCRIPTS = {
     "verdict": verdict,
+    "name_chat": chat_name,
     "report_problems": report_problems,
     "report_habits": report_habits,
     "match_entries": lambda _: call("match_entries", {"matches": []}, "matches"),

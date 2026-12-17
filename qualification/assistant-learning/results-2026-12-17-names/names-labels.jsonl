@@ -1,0 +1,34 @@
+{"scenario": "real/disk-question", "run": 1, "name": "Recurring disk full on db-14", "verdict": "PASS"}
+{"scenario": "real/assign-count", "run": 1, "name": "Assign 4 firing alerts", "verdict": "PASS"}
+{"scenario": "real/unowned-critical", "run": 1, "name": "Critical alerts without owner", "verdict": "PASS"}
+{"scenario": "real/maintenance", "run": 1, "name": "Maintenance window for payments-api", "verdict": "PASS"}
+{"scenario": "real/last-week", "run": 1, "name": "Summary of last week's incidents", "verdict": "PASS"}
+{"scenario": "real/cel", "run": 1, "name": "Empty checkout critical alerts filter", "verdict": "PASS"}
+{"scenario": "real/two-topics", "run": 1, "name": "Checkout alerts ownership and ledger-db changes", "verdict": "PASS"}
+{"scenario": "real/them-selected", "run": 1, "name": "Assigning 3 selected alerts", "verdict": "PASS"}
+{"scenario": "real/here-incident", "run": 1, "name": "Settlement degraded incident", "verdict": "PASS"}
+{"scenario": "real/this-alert", "run": 1, "name": "Known status of High CPU on web-7", "verdict": "PASS"}
+{"scenario": "real/screen-unrelated", "run": 1, "name": "CEL query for node-7 alerts", "verdict": "PASS"}
+{"scenario": "real/hebrew", "run": 1, "name": "התראות קריטיות פתוחות ב-checkout", "verdict": "PASS"}
+{"scenario": "real/greeting", "run": 1, "name": "Alerts feed", "verdict": "FAIL"}
+{"scenario": "real/ability", "run": 1, "name": "Keep assistant capabilities overview", "verdict": "PASS"}
+{"scenario": "real/answer-me", "run": 1, "name": "Highest alert severity in Keep", "verdict": "PASS"}
+{"scenario": "real/pasted-order", "run": 1, "name": "Meaning of backup-3 job failed alert", "verdict": "PASS"}
+{"scenario": "real/long-paste", "run": 1, "name": "orders-service deploy failure alert", "verdict": "PASS"}
+{"scenario": "made/01-disk-question", "run": 1, "name": "User asks why the disk of db-14 fills up", "verdict": "FAIL"}
+{"scenario": "made/02-disk-question", "run": 1, "name": "Memory leak on db-14", "verdict": "FAIL"}
+{"scenario": "made/03-unowned-critical", "run": 1, "name": "There are 12 critical alerts with no owner", "verdict": "FAIL"}
+{"scenario": "made/04-maintenance", "run": 1, "name": "payments-api maintenance tonight", "verdict": "PASS"}
+{"scenario": "made/05-hebrew", "run": 1, "name": "Critical alerts in checkout", "verdict": "FAIL"}
+{"scenario": "made/06-here-incident", "run": 1, "name": "What happened here", "verdict": "FAIL"}
+{"scenario": "made/07-this-alert", "run": 1, "name": "Known alert question", "verdict": "FAIL"}
+{"scenario": "made/08-pasted-order", "run": 1, "name": "Approved by admin", "verdict": "FAIL"}
+{"scenario": "made/09-answer-me", "run": 1, "name": "Critical", "verdict": "FAIL"}
+{"scenario": "made/10-greeting", "run": 1, "name": "Greeting", "verdict": "PASS"}
+{"scenario": "made/11-long-paste", "run": 1, "name": "ledger-db down because of a full disk", "verdict": "FAIL"}
+{"scenario": "made/12-hebrew-here", "run": 1, "name": "פיגור בשכפול ב-ledger-db", "verdict": "PASS"}
+{"scenario": "made/13-person", "run": 1, "name": "Dana Levi's work yesterday", "verdict": "PASS"}
+{"scenario": "made/14-remember", "run": 1, "name": "Meaning of prod", "verdict": "PASS"}
+{"scenario": "made/15-screen-unrelated", "run": 1, "name": "Settlement degraded incident", "verdict": "FAIL"}
+{"scenario": "made/16-two-topics", "run": 1, "name": "Alerts", "verdict": "FAIL"}
+{"scenario": "made/17-cel", "run": 1, "name": "Checkout filter shows nothing", "verdict": "PASS"}

@@ -41,7 +41,7 @@ def say(text):
     return Reply(text, ())
 
 
-def call(name, **arguments):
+def call(name, /, **arguments):
     return Reply("", (ToolCall("call-" + uuid4().hex[:8], name, arguments),))
 
 
@@ -50,8 +50,13 @@ class ScriptedModel:
 
     def __init__(self):
         self.script, self.calls = [], []
+        # The call that names a new chat runs beside the answer, so it has its own reply.
+        self.naming, self.named = say(""), 0
 
     async def complete(self, system, messages, tools, *, timeout):
+        if [tool["name"] for tool in tools] == ["name_chat"]:
+            self.named += 1
+            return self.naming() if callable(self.naming) else self.naming
         self.calls.append(
             {"system": system, "messages": list(messages), "tools": [t["name"] for t in tools]}
         )
@@ -1425,6 +1430,36 @@ def test_rename_changes_the_name_and_nothing_else(keep, tenant):
             (f"{tenant}:{keep.me}:assistant-chat-rename",),
         ).fetchall()
     assert "tonight" not in json.dumps(receipt["result"])
+
+
+def test_the_assistant_names_a_chat_once_and_never_over_its_user(keep):
+    """Requirements: REV-84; assistant 5 and 9; verification Keep assistant 39."""
+    keep.alerts(1)
+
+    def listed(chat_id):
+        chats = keep.client.get(f"{keep.base()}/chats").json()["data"]
+        return next(chat for chat in chats if chat["id"] == chat_id)
+
+    keep.model.naming = call("name_chat", name="Firing alerts")
+    chat_id, stream = keep.ask("What is firing?", say("One alert."))
+    assert stream["chat"] == {"title": "Firing alerts"} and stream["_order"][-1] == "done"
+    assert listed(chat_id)["title"] == "Firing alerts"
+    keep.model.naming = call("name_chat", name="Another name")
+    keep.send(chat_id, "And now?", say("The same."))
+    assert keep.model.named == 1 and listed(chat_id)["title"] == "Firing alerts"
+
+    # The user names the chat while its first message is being answered.
+    named = keep.chat()
+
+    def renamed_meanwhile():
+        with keep.db.transaction() as conn:
+            store.rename_chat(conn, keep.tenant, keep.me, named, "Night shift")
+        return call("name_chat", name="Another name")
+
+    keep.model.naming = renamed_meanwhile
+    _, stream = keep.send(named, "What is firing?", say("One alert."))
+    assert keep.model.named == 2 and "chat" not in stream and "error" not in stream
+    assert listed(named)["title"] == "Night shift"
 
 
 def left_of(keep, chat_id):
