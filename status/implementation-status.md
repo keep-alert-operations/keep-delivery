@@ -1,5 +1,18 @@
 # Implementation status
 
+## 2026-12-18 A runbook for fixing what the assistant reviewer lists (REV-82)
+
+Merged on 2026-12-18: delivery #105 `69bfb4e` and design #67 `6ebd014`. This repository pins
+the design merge. A coding agent that gets the photo of the assistant's problems list and is
+asked to fix it now finds `docs/runbooks/assistant-problems.md` through the `assistant` topic.
+Documents only: nothing to deploy.
+
+- Executed on 2026-12-18 on the branches:
+  - document and context checks pass, with a new routing case for the request;
+  - in a read-only trial a fresh agent found the runbook by itself and followed it with two
+    real entries. The gaps that it found in the text were fixed before the merge.
+- Not verified: the trial got the photo's content as text and wasn't repeated after the
+  corrections, and nobody has followed the runbook to a finished fix yet.
 ## 2026-12-17 The assistant header's buttons stay on screen on a phone (REV-79)
 
 Merged on 2026-12-17: frontend #69 `c6ff412`. This repository pins that merge. Not deployed. On a
