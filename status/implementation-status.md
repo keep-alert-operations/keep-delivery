@@ -1,5 +1,23 @@
 # Implementation status
 
+## 2026-12-17 The assistant's copy button shows on hover (REV-79)
+
+Merged on 2026-12-17: design #66 `9eaf592` and frontend #68 `8e9c6dc`. This repository pins
+both merges. Not deployed. The "Copy message" button shows only while the pointer is on its
+message's row or the keyboard is on the button, and always on touch screens, which can't
+hover. One style rule changed.
+
+- Executed on 2026-12-17 on the branch code:
+  - keep-frontend: the copy browser test, now with the hover checks, fails on the old styles
+    and passes with the new rule, with mocked answers; type check, formatting and the CI build
+    pass;
+  - screenshots were checked in the light and dark themes and on an emulated 390px touch
+    screen, where the button stays visible;
+  - smoke S1 to S4 passed on GitHub, run `a7dc6b86`;
+  - document and context checks pass.
+- Not verified: a real touch device, the full browser suite, a chat with a real model, and
+  anything on OpenShift.
+
 ## 2026-12-17 The assistant names new chats, and the open chat shows its name (REV-84)
 
 Merged on 2026-12-17: design #65 `b01aea1`, api #47 `8ebd56d`, frontend #67 `7bca83b` and
