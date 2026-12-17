@@ -243,7 +243,8 @@ stands for a name in the chat, or a secret made of ordinary words. **Read every 
 photograph it**, and dismiss an entry that shouldn't leave. Mark an entry fixed only when
 the fix runs in this installation: marked earlier, it comes back with the next chat. The
 picture names the build from `KEEP_SERVICE_VERSION`, which the Product API image gets as a
-build argument ([image builds](private-test-deployment.md)).
+build argument ([image builds](private-test-deployment.md)). The coding agent that gets the
+photo follows [Fix the problems the assistant reviewer lists](assistant-problems.md).
 
 ## Daily directory refresh (REV-75)
 
