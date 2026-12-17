@@ -1,5 +1,24 @@
 # Implementation status
 
+## 2026-12-17 Messages sent to the assistant can be copied (REV-79)
+
+Merged on 2026-12-17: design #64 `2198e49` and frontend #66 `11ca5fb`. This repository pins
+both merges. Not deployed. Every message the user sent in the assistant panel has a "Copy
+message" button beside it, one that was not sent included. It copies only what the user
+wrote, shows a tick for two seconds and says so when the browser refuses. Nothing is sent to
+Keep.
+
+- Executed on 2026-12-17 on the branch code:
+  - keep-frontend: the new browser test fails on the old code and passes with the change, and
+    15 assistant browser tests that involve sent messages pass, all with mocked answers; type
+    check, formatting and the CI build pass;
+  - smoke S1 to S4 passed on GitHub, run `51d2067a`, and again with the new pins, run
+    `6c59fb6e`;
+  - document, context, contract and boundary checks pass.
+- A screenshot of the panel was checked in the light theme only.
+- Not verified: the dark theme, narrow screens and touch devices, the full browser suite, a
+  chat with a real model, and anything on OpenShift.
+
 ## 2026-12-16 The assistant no longer says that nothing else is saved (REV-82, REV-83)
 
 Merged on 2026-12-16: api #46 `2c0de90`, design #63 `b79c9e2` and delivery #97 `6770df9`. This
