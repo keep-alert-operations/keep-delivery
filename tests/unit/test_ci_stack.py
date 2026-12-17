@@ -86,6 +86,32 @@ def test_the_private_listener_stays_on_loopback_by_default(ci):
     assert f'"KEEP_BIND_PORT": "{ci.PRIVATE_PORT}"' in text
 
 
+def test_every_listener_port_is_reserved_before_anything_starts(ci, monkeypatch, tmp_path):
+    """A random outgoing connection took 58444 on 2026-12-11 and 58446 on 2026-12-17."""
+    compose = (SCRIPTS.parent / "deploy/local/compose.yaml").read_text(encoding="utf-8")
+    blocks = re.split(r"^  ([\w-]+):\n", compose, flags=re.MULTILINE)
+    services = dict(zip(blocks[1::2], blocks[2::2]))
+    published = {
+        name: re.findall(r'"127\.0\.0\.1:(?:\$\{\w+:-)?(\d+)\}?:\d+"', services[name])
+        for name in ci.SERVICES
+    }
+    assert all(published.values())
+    listeners = {int(port) for ports in published.values() for port in ports}
+    listeners |= {int(ci.ADAPI_PORT), int(ci.UI_PORT), ci.PRIVATE_PORT, ci.PROOF_PORT}
+    listeners |= {int(port) for _, *ports in ci.APIS.values() for port in ports}
+    listeners |= {int(metrics) for _, metrics in ci.WORKERS.values()}
+
+    calls = []
+    monkeypatch.setattr(ci, "LOCAL", tmp_path)
+    monkeypatch.setattr(ci.Stack, "run", lambda self, *args, **options: calls.append(args))
+    ci.Stack().prepare()
+    assert ci.Stack.STAGES[0] == "prepare"
+    *command, setting = calls[0]
+    name, _, ports = setting.partition("=")
+    assert (command, name) == (["sudo", "sysctl", "-w"], "net.ipv4.ip_local_reserved_ports")
+    assert listeners <= {int(port) for port in ports.split(",")}
+
+
 def test_start_refuses_outside_linux_ci(ci, monkeypatch, capsys):
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.setattr(ci.Stack, "perform", lambda *a: pytest.fail("started a stage"))
