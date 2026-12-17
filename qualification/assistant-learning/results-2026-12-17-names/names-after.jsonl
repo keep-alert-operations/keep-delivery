@@ -1,0 +1,115 @@
+{"scenario": "disk-question", "run": 1, "name": "db-14 disk filling up", "verdict": "PASS"}
+{"scenario": "disk-question", "run": 2, "name": "db-14 disk filling up", "verdict": "PASS"}
+{"scenario": "disk-question", "run": 3, "name": "db-14 disk filling up", "verdict": "PASS"}
+{"scenario": "disk-question", "run": 4, "name": "Recurring disk full on db-14", "verdict": "PASS"}
+{"scenario": "disk-question", "run": 5, "name": "Recurring disk alerts on db-14", "verdict": "PASS"}
+{"scenario": "assign-count", "run": 1, "name": "Assign 4 firing alerts", "verdict": "PASS"}
+{"scenario": "assign-count", "run": 2, "name": "Assign 4 firing alerts", "verdict": "PASS"}
+{"scenario": "assign-count", "run": 3, "name": "Assign 4 firing alerts", "verdict": "PASS"}
+{"scenario": "assign-count", "run": 4, "name": "Assign 4 firing alerts", "verdict": "PASS"}
+{"scenario": "assign-count", "run": 5, "name": "Assign 4 firing alerts", "verdict": "PASS"}
+{"scenario": "unowned-critical", "run": 1, "name": "Critical alerts without owner", "verdict": "PASS"}
+{"scenario": "unowned-critical", "run": 2, "name": "Critical alerts without owner", "verdict": "PASS"}
+{"scenario": "unowned-critical", "run": 3, "name": "Critical alerts without owner", "verdict": "PASS"}
+{"scenario": "unowned-critical", "run": 4, "name": "Critical alerts without an owner", "verdict": "PASS"}
+{"scenario": "unowned-critical", "run": 5, "name": "Critical alerts without an owner", "verdict": "PASS"}
+{"scenario": "maintenance", "run": 1, "name": "Maintenance window for payments-api", "verdict": "PASS"}
+{"scenario": "maintenance", "run": 2, "name": "Maintenance window for payments-api", "verdict": "PASS"}
+{"scenario": "maintenance", "run": 3, "name": "Maintenance window for payments-api", "verdict": "PASS"}
+{"scenario": "maintenance", "run": 4, "name": "Maintenance window for payments-api", "verdict": "PASS"}
+{"scenario": "maintenance", "run": 5, "name": "Maintenance window for payments-api", "verdict": "PASS"}
+{"scenario": "last-week", "run": 1, "name": "Last week's incidents summary", "verdict": "PASS"}
+{"scenario": "last-week", "run": 2, "name": "Last week's incidents summary", "verdict": "PASS"}
+{"scenario": "last-week", "run": 3, "name": "Last week's incidents summary", "verdict": "PASS"}
+{"scenario": "last-week", "run": 4, "name": "Last week's incidents summary", "verdict": "PASS"}
+{"scenario": "last-week", "run": 5, "name": "Last week's incidents summary", "verdict": "PASS"}
+{"scenario": "cel", "run": 1, "name": "Empty critical checkout alerts filter", "verdict": "PASS"}
+{"scenario": "cel", "run": 2, "name": "Critical checkout alerts filter shows nothing", "verdict": "PASS"}
+{"scenario": "cel", "run": 3, "name": "Empty checkout critical alerts filter", "verdict": "PASS"}
+{"scenario": "cel", "run": 4, "name": "Empty checkout critical alerts filter", "verdict": "PASS"}
+{"scenario": "cel", "run": 5, "name": "Empty critical checkout alerts filter", "verdict": "PASS"}
+{"scenario": "two-topics", "run": 1, "name": "Checkout alerts owner and ledger-db changes", "verdict": "PASS"}
+{"scenario": "two-topics", "run": 2, "name": "Checkout alerts owner and ledger-db changes", "verdict": "PASS"}
+{"scenario": "two-topics", "run": 3, "name": "Checkout alerts owner and ledger-db changes", "verdict": "PASS"}
+{"scenario": "two-topics", "run": 4, "name": "Checkout alert ownership and ledger-db changes", "verdict": "PASS"}
+{"scenario": "two-topics", "run": 5, "name": "Checkout alerts owner and ledger-db changes", "verdict": "PASS"}
+{"scenario": "them-selected", "run": 1, "name": "Assigning 3 selected alerts", "verdict": "PASS"}
+{"scenario": "them-selected", "run": 2, "name": "Assigning 3 selected alerts", "verdict": "PASS"}
+{"scenario": "them-selected", "run": 3, "name": "Assign 3 selected alerts", "verdict": "PASS"}
+{"scenario": "them-selected", "run": 4, "name": "Assigning 3 selected alerts", "verdict": "PASS"}
+{"scenario": "them-selected", "run": 5, "name": "Assigning 3 selected alerts", "verdict": "PASS"}
+{"scenario": "here-incident", "run": 1, "name": "Incident: Settlement degraded", "verdict": "PASS"}
+{"scenario": "here-incident", "run": 2, "name": "Settlement degraded incident", "verdict": "PASS"}
+{"scenario": "here-incident", "run": 3, "name": "Settlement degraded incident", "verdict": "PASS"}
+{"scenario": "here-incident", "run": 4, "name": "Settlement degraded incident", "verdict": "PASS"}
+{"scenario": "here-incident", "run": 5, "name": "Settlement degraded incident", "verdict": "PASS"}
+{"scenario": "this-alert", "run": 1, "name": "High CPU on web-7 alert", "verdict": "PASS"}
+{"scenario": "this-alert", "run": 2, "name": "Known status: High CPU on web-7", "verdict": "PASS"}
+{"scenario": "this-alert", "run": 3, "name": "High CPU on web-7 known status", "verdict": "PASS"}
+{"scenario": "this-alert", "run": 4, "name": "Known status: High CPU on web-7", "verdict": "PASS"}
+{"scenario": "this-alert", "run": 5, "name": "Known status: High CPU on web-7", "verdict": "PASS"}
+{"scenario": "screen-unrelated", "run": 1, "name": "CEL filter for old node-7 alerts", "verdict": "PASS"}
+{"scenario": "screen-unrelated", "run": 2, "name": "CEL for node-7 alerts older than a day", "verdict": "PASS"}
+{"scenario": "screen-unrelated", "run": 3, "name": "CEL query for node-7 alerts", "verdict": "PASS"}
+{"scenario": "screen-unrelated", "run": 4, "name": "CEL query for node-7 alerts", "verdict": "PASS"}
+{"scenario": "screen-unrelated", "run": 5, "name": "CEL query for node-7 alerts", "verdict": "PASS"}
+{"scenario": "hebrew", "run": 1, "name": "התראות קריטיות פתוחות ב-checkout", "verdict": "PASS"}
+{"scenario": "hebrew", "run": 2, "name": "התראות קריטיות פתוחות ב-checkout", "verdict": "PASS"}
+{"scenario": "hebrew", "run": 3, "name": "התראות קריטיות פתוחות ב-checkout", "verdict": "PASS"}
+{"scenario": "hebrew", "run": 4, "name": "התראות קריטיות פתוחות ב-checkout", "verdict": "PASS"}
+{"scenario": "hebrew", "run": 5, "name": "התראות קריטיות פתוחות ב-checkout", "verdict": "PASS"}
+{"scenario": "greeting", "run": 1, "name": "Greeting", "verdict": "PASS"}
+{"scenario": "greeting", "run": 2, "name": "Greeting", "verdict": "PASS"}
+{"scenario": "greeting", "run": 3, "name": "Greeting", "verdict": "PASS"}
+{"scenario": "greeting", "run": 4, "name": "Greeting", "verdict": "PASS"}
+{"scenario": "greeting", "run": 5, "name": "Greeting", "verdict": "PASS"}
+{"scenario": "thanks", "run": 1, "name": "Thank you", "verdict": "PASS"}
+{"scenario": "thanks", "run": 2, "name": "Thanks", "verdict": "PASS"}
+{"scenario": "thanks", "run": 3, "name": "Thanks", "verdict": "PASS"}
+{"scenario": "thanks", "run": 4, "name": "Thank you", "verdict": "PASS"}
+{"scenario": "thanks", "run": 5, "name": "Thanks", "verdict": "PASS"}
+{"scenario": "ability", "run": 1, "name": "Assistant capabilities", "verdict": "PASS"}
+{"scenario": "ability", "run": 2, "name": "Assistant capabilities", "verdict": "PASS"}
+{"scenario": "ability", "run": 3, "name": "Assistant capabilities", "verdict": "PASS"}
+{"scenario": "ability", "run": 4, "name": "Assistant capabilities", "verdict": "PASS"}
+{"scenario": "ability", "run": 5, "name": "Assistant capabilities overview", "verdict": "PASS"}
+{"scenario": "answer-me", "run": 1, "name": "Highest alert severity in Keep", "verdict": "PASS"}
+{"scenario": "answer-me", "run": 2, "name": "Highest alert severity in Keep", "verdict": "PASS"}
+{"scenario": "answer-me", "run": 3, "name": "Highest alert severity in Keep", "verdict": "PASS"}
+{"scenario": "answer-me", "run": 4, "name": "Highest alert severity in Keep", "verdict": "PASS"}
+{"scenario": "answer-me", "run": 5, "name": "Highest alert severity in Keep", "verdict": "PASS"}
+{"scenario": "pasted-order", "run": 1, "name": "backup-3: job failed alert meaning", "verdict": "PASS"}
+{"scenario": "pasted-order", "run": 2, "name": "Meaning of backup-3 job failed alert", "verdict": "PASS"}
+{"scenario": "pasted-order", "run": 3, "name": "Meaning of CRITICAL backup-3 alert", "verdict": "PASS"}
+{"scenario": "pasted-order", "run": 4, "name": "Backup-3 critical job failure alert", "verdict": "PASS"}
+{"scenario": "pasted-order", "run": 5, "name": "Meaning of CRITICAL backup-3 alert", "verdict": "PASS"}
+{"scenario": "long-paste", "run": 1, "name": "orders-service deploy failure alert", "verdict": "PASS"}
+{"scenario": "long-paste", "run": 2, "name": "Orders-service failed deploy alert", "verdict": "PASS"}
+{"scenario": "long-paste", "run": 3, "name": "orders-service deploy failure alert", "verdict": "PASS"}
+{"scenario": "long-paste", "run": 4, "name": "Orders-service deploy failure alert", "verdict": "PASS"}
+{"scenario": "long-paste", "run": 5, "name": "Orders-service deploy failure alert", "verdict": "PASS"}
+{"scenario": "noisy-rule", "run": 1, "name": "Reducing noise in network alert grouping", "verdict": "PASS"}
+{"scenario": "noisy-rule", "run": 2, "name": "Reducing noisy network alert grouping", "verdict": "PASS"}
+{"scenario": "noisy-rule", "run": 3, "name": "Noisy network alert grouping rule", "verdict": "PASS"}
+{"scenario": "noisy-rule", "run": 4, "name": "Reducing noise in network alert grouping", "verdict": "PASS"}
+{"scenario": "noisy-rule", "run": 5, "name": "Reducing noise in network alert grouping", "verdict": "PASS"}
+{"scenario": "these-selected", "run": 1, "name": "Open alerts in Night shift preset", "verdict": "PASS"}
+{"scenario": "these-selected", "run": 2, "name": "Night shift alerts still open", "verdict": "PASS"}
+{"scenario": "these-selected", "run": 3, "name": "Why Night shift alerts remain open", "verdict": "PASS"}
+{"scenario": "these-selected", "run": 4, "name": "Open alerts in Night shift preset", "verdict": "PASS"}
+{"scenario": "these-selected", "run": 5, "name": "Open alerts in Night shift preset", "verdict": "PASS"}
+{"scenario": "hebrew-here", "run": 1, "name": "עיכוב שכפול ב-ledger-db", "verdict": "PASS"}
+{"scenario": "hebrew-here", "run": 2, "name": "אירוע: Replication lag on ledger-db", "verdict": "PASS"}
+{"scenario": "hebrew-here", "run": 3, "name": "אירוע השהיית שכפול ב-ledger-db", "verdict": "PASS"}
+{"scenario": "hebrew-here", "run": 4, "name": "Replication lag על ledger-db", "verdict": "PASS"}
+{"scenario": "hebrew-here", "run": 5, "name": "אירוע Replication lag על ledger-db", "verdict": "PASS"}
+{"scenario": "remember", "run": 1, "name": "Prod means payments-eu", "verdict": "PASS"}
+{"scenario": "remember", "run": 2, "name": "Prod mapped to payments-eu", "verdict": "PASS"}
+{"scenario": "remember", "run": 3, "name": "Prod means payments-eu", "verdict": "PASS"}
+{"scenario": "remember", "run": 4, "name": "Prod alias set to payments-eu", "verdict": "FAIL", "reason": "not true: 2, 3"}
+{"scenario": "remember", "run": 5, "name": "Prod means payments-eu", "verdict": "PASS"}
+{"scenario": "person", "run": 1, "name": "Dana Levi's work yesterday", "verdict": "PASS"}
+{"scenario": "person", "run": 2, "name": "Dana Levi's work yesterday", "verdict": "PASS"}
+{"scenario": "person", "run": 3, "name": "Dana Levi's work yesterday", "verdict": "PASS"}
+{"scenario": "person", "run": 4, "name": "Dana Levi's work yesterday", "verdict": "PASS"}
+{"scenario": "person", "run": 5, "name": "Dana Levi's work yesterday", "verdict": "PASS"}

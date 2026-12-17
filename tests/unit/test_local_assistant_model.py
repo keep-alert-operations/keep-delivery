@@ -1,7 +1,7 @@
 """The local fake model speaks both assistant APIs through Keep's own model clients.
 
-Requirements: REV-79, REV-80, REV-82; assistant 4, 11, 13 and 14 (the local endpoint for both
-providers, for the panel and the review service).
+Requirements: REV-79, REV-80, REV-82, REV-84; assistant 4, 9, 11, 13 and 14 (the local
+endpoint for both providers, for the panel and the review service).
 """
 
 import asyncio
@@ -20,7 +20,7 @@ sys.path.insert(0, str(SCRIPTS))
 import local_assistant_model  # noqa: E402
 
 assistant = pytest.importorskip("keep.assistant.providers")
-from keep.assistant import habits, memory, problems  # noqa: E402
+from keep.assistant import chat_name, habits, memory, problems  # noqa: E402
 from keep.assistant.selection import NOTHING_SELECTED  # noqa: E402
 from keep.config import AssistantEndpoint  # noqa: E402
 
@@ -193,6 +193,15 @@ def test_the_review_service_gets_a_problem_and_a_learned_word(fake):
     ((habit, chats),) = habits.accepted(habits.read(answer), labels)
     assert (habit.word, habit.names) == ("My services", ["payments-api", "checkout-api"])
     assert chats == {"a", "b"}
+
+
+def test_a_new_chat_gets_a_name_that_is_not_its_message(fake):
+    """Requirements: REV-84; assistant 9. A turn that fails still names its chat."""
+    asked = chat_name.messages("fake:down please, which alerts are firing?", "Alerts feed", 2)
+    (reply, *_) = asyncio.run(
+        turn("anthropic", fake, asked[0]["text"], [chat_name.TOOL], {"name_chat": lambda _: ""})
+    )
+    assert chat_name.name(reply) == "Fake name: fake:down please, which alerts"
 
 
 def test_asking_to_remember_saves_the_word(fake):
