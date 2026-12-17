@@ -18,6 +18,9 @@ names that the assistant gives new chats (REV-84, section 9).
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
 
+To fix what the review service lists in a real installation, follow
+[its runbook](../../docs/runbooks/assistant-problems.md), which adds cases here.
+
 ## Run it
 
 Run it again after a change to the prompts in `keep.assistant.problems`, `habits`,
