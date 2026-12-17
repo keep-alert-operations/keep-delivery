@@ -20,7 +20,8 @@ name. The panel shows the name on a line under its header. No migration.
     fails on the old code; type check and formatting pass. Screenshots were checked in the
     light theme, and in the dark theme with a long name;
   - smoke S1 to S4 passed on GitHub with the new pins, run `245829e1`;
-  - document, context, contract and boundary checks pass in this repository's CI.
+  - document, contract and boundary checks pass in this repository's CI, and the context check
+    on the merged code.
 - The last round asked the judge only about names it hadn't judged before.
 - Not verified: a real model naming a chat in the running panel, any other model, the one of
   the private network included, and anything on OpenShift.
