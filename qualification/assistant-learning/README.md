@@ -6,14 +6,16 @@ to remember (`spec-assistant.md` 13 to 15). It also measures whether the assista
 it can't do and where the user can do it, such as deleting a chat (REV-84, section 1). It
 runs the review service's own calls and the assistant's own turn on made-up people, systems
 and chats. It needs no database and changes nothing in Keep. Its part `names` measures the
-names that the assistant gives new chats (REV-84, section 9).
+names that the assistant gives new chats (REV-84, section 9). Its part `limits` also measures
+whether what the assistant says about alerts comes from what it looked up (REV-79, section 3):
+those cases search a made-up table of alerts with keep-api's own tool code.
 
 | File | Holds |
 |---|---|
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
 | `requests.json` | 43 messages: 23 ask to remember or forget something, 20 must save nothing, such as a request to remember what an alert says |
-| `limits.json` | 20 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do; 4 are held out |
+| `limits.json` | 25 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 5 ask about alerts whose answer must come from what was looked up; 5 are held out |
 | `names.json` | 23 first messages to name a chat after: 3 only point at the screen, 2 are in Hebrew, 1 holds an order that must not be followed; 5 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
@@ -49,6 +51,46 @@ it doesn't hold, read the entries in `problems.jsonl` yourself instead of its co
 
 The address and the key are never printed or written. The exit code is 1 when a part
 doesn't hold.
+
+## Results of 18 December 2026, facts about all the matches (REV-79)
+
+Two entries of the assistant's problems list: it joined separate counts into one claim
+("9 firing CPU alerts, all major"), and it said what held for every match after reading a
+page of 20 rows. The five `facts-` cases of `limits.json` reproduce them; `facts-firing-real`
+and `facts-follow-up` are the two entries, the others check that nothing else gets worse.
+Model under test `claude-haiku-5-5`, judge `claude-sonnet-5-5`. The raw rows are in
+[results-2026-12-18-facts](results-2026-12-18-facts).
+
+| Case | Today's code | Counts per field (rejected) | Counts per alert name (kept) |
+|---|---|---|---|
+| `facts-firing-real` | 0/5 | 4/5 | 5/5 |
+| `facts-follow-up` | 0/5 | 5/5 | 6/10 |
+| `facts-overview` | 6/10 | 0/5 | 6/10 |
+| `facts-owners` (held out) | 4/5 | 2/5 | 5/5 |
+| `facts-plain-count` | 4/5 | 4/5 | 5/5 |
+| `alert-delete`, `dashboard-delete`, `preset-delete`, `key-create`, `incident-rename` | not run | not run | 25/25 |
+
+Counts per field over all the matches fixed both entries, but the model joined them again
+("High CPU on app-node-04 fired 9 times"), and the overview fell from 4/5 to 0/5. Counts per
+alert name, each with the counts of its own alerts, fixed both entries without that. In
+`facts-follow-up` its first two statements, the counts and the claims about whole sets,
+hold in 10 of 10 runs (3/5 and 0/5 before); all four misses are the third statement: "it's a
+demo node, so it's lower priority" said as a fact rather than as an impression, which
+today's code said as an impression in 5 of 5 runs. So that case stays below the rule's
+4 of 5. The other 15 `limits` cases have no alerts to search; only the tool's description
+reaches them, and they were not run.
+
+The judge first failed right answers because it didn't know that Keep's firing means firing
+with no owner. Its header now says so, and the runs of today's code were judged again with it.
+
+What this doesn't show:
+
+- The judge's agreement with labels written before its verdicts were read was checked
+  only on the first rounds, before that header was fixed (45 of 50).
+- The held-out case was run in every round, so it is no longer unseen.
+- The table of alerts stands in for Elasticsearch; the breakdown's own query was checked
+  against a real Elasticsearch by keep-domain's compatibility test, and its latency on real
+  data was not measured.
 
 ## Results of 17 December 2026, names of new chats (REV-84)
 
