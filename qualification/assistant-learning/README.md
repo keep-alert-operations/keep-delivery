@@ -52,6 +52,11 @@ it doesn't hold, read the entries in `problems.jsonl` yourself instead of its co
 The address and the key are never printed or written. The exit code is 1 when a part
 doesn't hold.
 
+A run is unanswered when a call to the model or the judge gets no usable answer, a CEL
+compile misses its deadline, or a remember or forget gets back that its request couldn't be
+checked (`memory.NOT_CHECKED`: the small check gave no answer); it is tried up to three
+times, 20 seconds apart, and is inconclusive when no try answers.
+
 Each run's `answers` holds the text and the tool calls of every model reply in order, so a
 run shows an answer that a later, shorter text replaced: the reply is the last text the
 model writes (assistant 4).
