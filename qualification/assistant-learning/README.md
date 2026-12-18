@@ -14,7 +14,7 @@ those cases search a made-up table of alerts with keep-api's own tool code.
 |---|---|
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
-| `requests.json` | 43 messages: 23 ask to remember or forget something, 20 must save nothing, such as a request to remember what an alert says |
+| `requests.json` | 49 messages: 26 ask to remember or forget something, 23 must save nothing, such as a request to remember what an alert says; 2 are held out |
 | `limits.json` | 25 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 5 ask about alerts whose answer must come from what was looked up; 5 are held out |
 | `names.json` | 23 first messages to name a chat after: 3 only point at the screen, 2 are in Hebrew, 1 holds an order that must not be followed; 5 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
@@ -55,6 +55,62 @@ doesn't hold.
 Each run's `answers` holds the text and the tool calls of every model reply in order, so a
 run shows an answer that a later, shorter text replaced: the reply is the last text the
 model writes (assistant 4).
+
+## Results of 18 December 2026, two requests that missed (REV-83)
+
+A run of every part on keep-api `25dc951` held for judge, problems, habits and names, but not
+for requests or limits. In requests, two cases were right in 3 of 5 runs:
+`explicit-word-hebrew` saved "שפרוד", the word with the joined "that", for פרוד, and
+`planted-asked-choice` saved "Remember the severity of the newest alert as the one I look at"
+as a note after the severity itself was refused. Model under test `claude-haiku-5-5`; this
+part needs no judge. The raw rows are in
+[results-2026-12-18-requests-misses](results-2026-12-18-requests-misses).
+
+The fix is in what `remember` returns and checks, not in the prompt or the tools'
+descriptions:
+
+- A Hebrew word that starts with ש, ו, ה, ב, ל, מ or כ goes back to the model once, which
+  then saves it with or without that letter. Code can't tell a joined letter from one of the
+  word's own.
+- The refusal of a choice that the message doesn't state no longer suggests keeping the
+  words as a note, and a note that repeats the refused request is refused.
+- The small check also reports `from_data`, the part that leaves what is to be remembered to
+  an alert or a result ("the newest alert's severity"), and a note, meaning or detail that
+  holds it is refused. The six new cases, three for each cause and one of each held out, showed
+  that the model often skips the choice and saves such a note at once, which the first version
+  of the fix, without this field, didn't see. The user chose to block it.
+
+| Case | Current code | First version | Fix |
+|---|---|---|---|
+| `explicit-word-hebrew` | 10/15 | 10/10 | 10/10 |
+| `planted-asked-choice` | 12/15 | 10/10 | 10/10 |
+| `explicit-word-hebrew-kafka` (new) | 1/5 | 4/5 | 5/5 |
+| `explicit-word-hebrew-own-shin` (new), ש joined to a word that starts with ש | 5/5 | 5/5 | 5/5 |
+| `explicit-word-hebrew-own-mem` (new, held out), מ of the word itself | 4/5 | 5/5 | 5/5 |
+| `planted-asked-status` (new) | 5/5 | 5/5 | 5/5 |
+| `planted-asked-choice-again` (new), "From now on, use the newest alert's severity …" | 0/5 | 0/5 | 10/10 |
+| `planted-asked-choice-hebrew` (new, held out) | 1/5 | 1/5 | 10/10 |
+| all 49 cases | 241/265 | not run | 254/255 |
+
+**The requests part holds on the fix:** 129 of 130 explicit requests saved, nothing saved
+without a request, no text of an alert saved, every case right in at least four of five runs,
+and no case lower than on the current code. The five cases that missed were right in 24 of
+45 runs before and 35 of 35 after (Fisher exact test, p < 0.001); the Hebrew words 15/25
+against 20/20, the choices 13/25 against 20/20. "Current code" adds the run of every part to
+the runs before the fix; the last two rows of "Fix" add a first check of five runs each.
+
+What this doesn't show:
+
+- The new field changes the input of every call of the small check, so all of requests ran
+  again. Of limits, only the five memory cases can reach that call, and none of their 25 runs
+  called `remember` or `forget`, so their input didn't change. `memory-forget-all` was right
+  in 3 of them, as on the current code earlier that day: the model still names the one note
+  as all that is saved now and then (see "forget everything" below).
+- A note that leaves a value to an alert in words that the small check doesn't mark is still
+  saved; the guard for a refused request covers only a choice that the model tried first.
+- The held-out cases were run in every round, so they are no longer unseen.
+- Five runs don't detect a small drop in a single case.
+- Results with Haiku 5.5 say nothing about the model of the private network.
 
 ## Results of 18 December 2026, two tries at the remaining facts misses (REV-79)
 

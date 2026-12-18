@@ -1,5 +1,30 @@
 # Implementation status
 
+## 2026-12-18 What the assistant remembers: alert values and Hebrew joined letters (REV-83)
+
+Merged on 2026-12-18: api #49 `dcc3776` and design #70 `9f84af0`. This repository pins both
+merge commits. Not deployed. A run of every part of the assistant quality
+harness on keep-api `25dc951` left two requests cases at 3 of 5: a Hebrew word saved with
+its joined "that" (שפרוד for פרוד), and the request for an alert's severity saved as a note.
+`remember` now asks the model once about a Hebrew word that may start with a joined letter,
+and refuses a note, meaning or detail that leaves the value to an alert or a result, as the
+small check reads it, or that repeats a refused request for a choice (user decision: block
+such notes).
+
+- Executed on 2026-12-18 on the branches:
+  - keep-api: the 304 assistant unit tests and `ruff check src tests` pass; the five new tests
+    fail on `25dc951`;
+  - delivery's assistant unit tests against the keep-api branch pass (14);
+  - smoke S1 to S4 passed on GitHub with the keep-api change, run `35a6528f`;
+  - assistant quality harness, `qualification/assistant-learning` (README, results of
+    18 December): requests holds on the fix, 254/255 right against 241/265, no case lower;
+    the five cases that missed 24/45 → 35/35.
+- Not verified: keep-api's and delivery's full unit suites on this computer (low memory; CI
+  runs them), the limits cases beyond the five memory ones, and the model of the private
+  network.
+- Known: `memory-forget-all` of limits is still right in only 3 of 5 runs, and the facts cases
+  of limits stay below 4 of 5; neither is reached by this change.
+
 ## 2026-12-18 The assistant's search says what holds for all its matches (REV-79)
 
 Merged on 2026-12-18: domain #39 `2e62802`, api #48 `25dc951`, design #69 `acb5724`, and the
