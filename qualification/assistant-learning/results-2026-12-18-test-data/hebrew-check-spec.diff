@@ -1,0 +1,24 @@
+diff --git a/specs/spec-assistant.md b/specs/spec-assistant.md
+index de08033..285bcf0 100644
+--- a/specs/spec-assistant.md
++++ b/specs/spec-assistant.md
+@@ -689,11 +689,14 @@ are left.
+     from the user's own words, so the assistant says what it is now and asks the user to
+     state it.
+ 
+-  Words, meanings, details and names must match as whole words, as known words do. A Hebrew
+-  word that starts with a letter Hebrew joins to the next word (ש, ו, ה, ב, ל, מ, כ) goes
+-  back to the model once before it is saved, because code can't tell that letter from one
+-  of the word's own: from "תזכור שפרוד זה payments-eu" the model saves פרוד, and from
+-  "תזכור שמונגו זה ledger-db" מונגו. A message
++  Words, meanings, details and names must match as whole words, as known words do. Code
++  can't tell a letter that Hebrew joins to the next word (ש, ו, ה, ב, ל, מ, כ) from one of
++  the word's own, so the request check reports the defined word as the user would write it
++  alone, and the assistant saves that one: from "תזכור שפרוד זה payments-eu" פרוד, and from
++  "תזכור שמונגו זה ledger-db" מונגו. The check's prompt doesn't change with the assistant's,
++  which, asked to choose, chose differently whenever its own prompt changed. A word that
++  starts with such a letter and that the check didn't report goes back to the model once
++  before it is saved. A message
+   sent with a suggested reply counts as the words on its button, because the user has read
+   nothing else of it.
+ 

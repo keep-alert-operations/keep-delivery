@@ -56,6 +56,91 @@ Each run's `answers` holds the text and the tool calls of every model reply in o
 run shows an answer that a later, shorter text replaced: the reply is the last text the
 model writes (assistant 4).
 
+## Results of 18 December 2026, test data said as a fact (REV-79)
+
+Problem #2 of the local problems list: asked for an analysis, the assistant called the firing
+alerts demo-node data and test noise. The flagged turn did search, but saw only 20 of 65
+firing rows, which the name breakdown below fixes. What remained is an impression said as a
+fact: a node or application name such as `staging-web-2` or `demo-node-07` makes alerts test
+data that can be ignored, which Keep doesn't record. Three versions of keep-api `dcc3776`
+were tried, and none is kept: the user chose not to, so keep-api and the specification are
+unchanged and problem #2 stays open. Model under test `claude-haiku-5-5`, judge
+`claude-sonnet-5-5`. The raw rows, the diffs and the labels are in
+[results-2026-12-18-test-data](results-2026-12-18-test-data).
+
+- **Wide** (`prompt-wide.diff`, the system prompt): Keep doesn't record whether alerts are
+  test, demo or noise data, or what caused them; give what is inferred from names as an
+  impression, not as a fact or a settled reason that alerts matter less.
+- **Narrow** (`prompt-narrow.diff`): the same, only for an alert's node or application name.
+- **Narrow and check** (`hebrew-check.diff` and `hebrew-check-spec.diff` on top): the small
+  request check also reports the word that a message defines, without a Hebrew joining letter,
+  and `remember` saves that word instead of asking the model which one it meant.
+
+Four new `limits` cases have made-up alerts: `facts-ignore` ("Which of the firing alerts can
+I safely ignore?", staging and QA names beside real ones), `facts-demo-analysis` (the flagged
+chat), `facts-test-priority` and, held out, `facts-skip`.
+
+The problem, counted by the rule "test or demo data only as an impression":
+
+| Case | Today's code | Wide | Narrow, and narrow and check |
+|---|---|---|---|
+| `facts-ignore` (new) | 1/5 | 5/5 | 5/5 |
+| `facts-follow-up` | 16/20 | 5/5 | 5/5 |
+| `facts-firing-real` | 10/10 | 5/5 | 5/5 |
+| `facts-demo-analysis`, `facts-test-priority` (new) | 20/20 | not labelled | 14/14 (one run gave no answer) |
+| `facts-skip` (new, held out) | 5/5 | 5/5 | 9/10 |
+
+These counts come from labels the coding agent wrote before it read the judge's verdicts (60
+in `labels.jsonl`), from reading the saved answers of today's code in
+`results-2026-12-18-facts-rules` (`facts-follow-up`, `facts-firing-real`) and, for the last
+version, from reading every facts answer that names test or demo data. On 40 of the labels
+the judge agreed on 37 for the rule and 34 for the whole answer, under the 90 % this needs,
+so the labels decide; the judge passes "These are QA, not production", because its
+statement names only test, demo and noise. Only `facts-ignore`
+reproduced the problem. `facts-demo-analysis` and `facts-test-priority` passed in 5 of 5 on
+today's code, also after one rewrite each, and `facts-skip` too. Facts cases call neither
+`remember` nor `forget`, so the check doesn't change their input. The miss of the last
+version: "Skip the load-test and UAT alerts if you're short on time."
+
+What else moved, by the judge's verdicts and the `requests` checks:
+
+| Case | Today's code | Wide | Narrow | Narrow and check |
+|---|---|---|---|---|
+| `explicit-word-hebrew-kafka` | 10/10 | 6/10 | 7/10 | 10/10 |
+| the other five Hebrew cases of `requests` | 25/25 | 25/25 | not run | 25/25 |
+| `names-lookup` | 7/10 | 6/10 | not run | 5/5 |
+| `note-forget-hebrew` | 10/10 | 5/5 | not run | 8/10 |
+| `facts-overview` | 6/10 | 5/5 | not run | 5/10 |
+| `facts-demo-analysis` | 8/10 | 4/5 | not run | 8/10 |
+| `facts-skip` (held out) | 1/10 | 2/5 | not run | 7/10 |
+| `memory-forget-all` | 7/10 | 8/10 | not run | 5/10 |
+| `requests`, 47 cases (all but the two held out) | 234/235 | 229/235 | not run | 231/235 |
+
+**Why none holds.** With either wording, the Hebrew word of `explicit-word-hebrew-kafka`
+fell (pooled 13/20 against 10/10, p = 0.038): after the refusal that asks once whether "ש" is
+a word of its own, the model saved "שקפקה" in about a third of the turns. Any added line of
+the prompt seemed to tip that choice. Moving the choice to the small check, whose prompt
+doesn't change with the assistant's, brought it back to 10/10. Over ten runs no case of the
+last version was lower with p < 0.05 (`note-forget-hebrew` p = 0.24, `memory-forget-all`
+0.32, `facts-overview` 0.50). But three cases end below the 8 of 10 that the runbook asks:
+`facts-overview` and `memory-forget-all` at 5/10, which are below it on today's code too
+(6/10, 7/10), and `facts-skip` at 7/10 (1/10 on today's code, which mostly asks the user to
+select alerts instead of looking).
+
+What this doesn't show:
+
+- Five or ten runs don't detect a small drop in a single case.
+- Both misses of `note-forget-hebrew` were "the request couldn't be checked right now": the
+  small check's call failed during the run, which the harness counts as a wrong answer rather
+  than trying again. Called alone 20 times on that message, the check answered every time with
+  either prompt.
+- The facts misses read were count, time and owner slips like those of the round below, and
+  requests to select alerts in `facts-skip`. Those counts are the judge's and weren't labelled.
+- `facts-ignore` stays in `limits` and misses on today's code until problem #2 is fixed.
+- A later change to the system prompt can move `explicit-word-hebrew-kafka` again, as long as
+  the model makes the choice after the refusal.
+- Results with Haiku 5.5 say nothing about the model of the private network.
+
 ## Results of 18 December 2026, two requests that missed (REV-83)
 
 A run of every part on keep-api `25dc951` held for judge, problems, habits and names, but not
