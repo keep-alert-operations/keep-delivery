@@ -2,9 +2,8 @@
 
 ## 2026-12-18 What the assistant remembers: alert values and Hebrew joined letters (REV-83)
 
-On branches, not merged: api `fix/assistant-requests-misses` `f1b1d8a` and design
-`fix/assistant-requests-misses` `fc12bec`. This repository pins both branch heads; after the
-merges, pin the merge commits. Not deployed. A run of every part of the assistant quality
+Merged on 2026-12-18: api #49 `dcc3776` and design #70 `9f84af0`. This repository pins both
+merge commits. Not deployed. A run of every part of the assistant quality
 harness on keep-api `25dc951` left two requests cases at 3 of 5: a Hebrew word saved with
 its joined "that" (שפרוד for פרוד), and the request for an alert's severity saved as a note.
 `remember` now asks the model once about a Hebrew word that may start with a joined letter,
