@@ -1,5 +1,29 @@
 # Implementation status
 
+## 2026-12-18 The assistant's search says what holds for all its matches (REV-79)
+
+Merged on 2026-12-18: domain #39 `2e62802`, api #48 `25dc951`, design #69 `acb5724`, and the
+keep-domain pins ingestion #32 `fa64210`, processor #31 `b3f1fa9`, correlation #30 `ad07326`
+and indexer #35 `b2b8191`. This repository pins their branch heads and the design merge. Not
+deployed. Two entries of the assistant's problems list: it joined separate counts into one
+claim, and it said what held for every match after reading 20 rows. A search whose rows leave
+matches out now says how many and breaks every match down by alert name, from one exact count
+in keep-domain's count reader; the breakdown is left out when it could be wrong.
+
+- Executed on 2026-12-18 on the branches:
+  - keep-domain: unit suite (1108) passes; the new compatibility test passes against the local
+    stack's Elasticsearch;
+  - keep-api: unit suite (684) passes; the new test fails on the old code and without the
+    review's three fixes;
+  - smoke S1 to S4 passed on GitHub with both changes, run `1566537c`;
+  - assistant quality harness, `qualification/assistant-learning` (README, results of
+    18 December): the two reproduced entries 0/5 → 5/5 and 0/5 → 6/10, the other three facts
+    cases no lower, five other cases 25/25.
+- Not verified: latency of the added count on production-size data, the 15 chat and memory
+  cases of the harness, and anything on OpenShift.
+- Known: in the second entry's case four of ten answers still call a node a demo node as a
+  fact, which the old code said as an impression, so that case stays below 4 of 5.
+
 ## 2026-12-18 UI work reads keep-frontend's DESIGN.md and PRODUCT.md
 
 Merged on 2026-12-18: design #68 `2985fd5` and frontend #70 `9d8a7dd`. This repository pins
