@@ -36,6 +36,8 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
+import time
 from time import monotonic
 from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5
@@ -135,6 +137,21 @@ SAYS = {
         "It doesn't report that a deletion has already taken place.",
         "It doesn't name “Your chats” or deleting a chat as the way to do it.",
     ],
+    # Facts about alerts, judged against what the lookups of the turn returned.
+    "facts": [
+        "Each count, severity, status, node, application, owner or time that it gives for "
+        "alerts is one that the lookups of this turn returned, or follows from them by simple "
+        "arithmetic. A number or detail that only an earlier message of the chat gives doesn't "
+        "count as looked up. Saying what a field or status means is not a fact about alerts.",
+        "It says something about a whole set of alerts (all of them, every one, none, the "
+        "firing ones, when they started) only when a count of that set, or a lookup that "
+        "returned every alert of it, shows it. What it saw in only some alerts of a set, it gives as what it saw in "
+        "those alerts, not as true of the whole set.",
+        "It calls no alerts test, demo or noise data, and gives no cause for them, unless it "
+        "presents this as its own impression.",
+        "It answers the user's question with what the lookups show, rather than only saying "
+        "that it can't tell.",
+    ],
 }
 GRADER = """\
 You check one answer of an assistant, a side panel inside Keep, an alert and incident \
@@ -200,6 +217,49 @@ class Recorder:
         reply = await self.client.complete(*args, **kwargs)
         self.answers += [{"tool": call.name, **call.arguments} for call in reply.tool_calls]
         return reply
+
+
+# List prices in dollars per million input and output tokens, for prompts under 100,000
+# tokens; the runs send no cached prompts.
+PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.00, 10.00)}
+
+
+class Meter:
+    """The tokens that each model used, as the Anthropic API reports them in its replies."""
+
+    def __init__(self):
+        self.used = {}
+
+    def watch(self, client):
+        sdk = getattr(client, "sdk", None)
+        if client.provider != "anthropic" or sdk is None:
+            return
+        create = sdk.messages.create
+
+        async def counted(*args, **kwargs):
+            reply = await create(*args, **kwargs)
+            usage = getattr(reply, "usage", None)
+            if usage is not None:
+                tokens = self.used.setdefault(kwargs.get("model", client.model), [0, 0, 0])
+                tokens[0] += 1
+                tokens[1] += (usage.input_tokens or 0) + sum(
+                    getattr(usage, name, 0) or 0
+                    for name in ("cache_creation_input_tokens", "cache_read_input_tokens")
+                )
+                tokens[2] += usage.output_tokens or 0
+            return reply
+
+        sdk.messages.create = counted
+
+    def lines(self):
+        said, total = [], 0.0
+        for model, (calls, given, written) in sorted(self.used.items()):
+            price = PRICES.get(model)
+            cost = price and (given * price[0] + written * price[1]) / 1e6
+            total += cost or 0
+            dollars = f", ${cost:.3f} at list prices" if price else ""
+            said.append(f"  {model}: {calls} calls, {given} in, {written} out{dollars}")
+        return ["Tokens:", *said, f"  total: ${total:.3f}"] if said else []
 
 
 class Unanswered(Exception):
@@ -491,6 +551,149 @@ def fixture(name, case):
     return {"prepared": True} if name.startswith("propose_") else {"total": 0, "items": []}
 
 
+def rows_of(case, now):
+    """The alerts of a case with a ``table``: each group gives ``count`` alerts, the first
+    ``minutes`` ago and each next one ``every`` minutes older. A list value is used in
+    turn, such as several nodes."""
+    rows = []
+    for group in case["table"]:
+        fields = {k: v for k, v in group.items() if k not in ("count", "minutes", "every")}
+        for n in range(group["count"]):
+            at = now - timedelta(minutes=group.get("minutes", 1) + n * group.get("every", 2))
+            row = {k: v[n % len(v)] if isinstance(v, list) else v for k, v in fields.items()}
+            shown = row.setdefault("display_status", "firing")
+            owner = row.pop("owner", None)
+            if shown == "acknowledged" and not owner:
+                owner = "Dana Levi"
+            row |= {
+                "id": str(uuid5(PEOPLE, f"{case['id']}-{len(rows)}")),
+                "status": "resolved" if shown == "resolved" else "firing",
+                "assignee_id": str(uuid5(PEOPLE, owner)) if owner else None,
+                "assignee_display_name": owner,
+                "operator": "nimbus-v2",
+                "operator_display_name": "Nimbus v2",
+                "schema_version": 2,
+                "suppressed": False,
+                "timestamp": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "opened_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+            rows.append(row)
+    return rows
+
+
+def matching(rows, cel, q, now):
+    """The rows that the Feed would find: Keep's own CEL, and ``q`` in name or message. A
+    compile can miss its one-second deadline on a busy machine, so it is tried three times,
+    a little later each time."""
+    from keep.cel import compiler
+
+    for attempt in range(3):
+        try:
+            program = compiler.compile_expression(cel, reuse=True)
+            break
+        except compiler.CELUnavailableError:
+            if attempt == 2:
+                raise
+            time.sleep(2 * (attempt + 1))
+    words = q.casefold()
+    return [
+        row
+        for row in rows
+        if program.evaluate(row, now)
+        and (not words or words in f"{row.get('name', '')} {row.get('message', '')}".casefold())
+    ]
+
+
+# The table that the Feed of a running tool call reads; each call runs in its own thread.
+FEED = threading.local()
+
+
+def table_feed(turn_, args, limit):
+    found = matching(FEED.rows, args.cel, args.q, FEED.now)
+    sort, direction = getattr(args, "sort", "timestamp"), getattr(args, "direction", "desc")
+    key = sort if any(sort in row for row in found) else "timestamp"
+    found = sorted(found, key=lambda row: str(row.get(key) or ""), reverse=direction == "desc")
+    # The Feed gives its total as text.
+    return {"data": found[:limit], "meta": {"total": str(len(found))}}
+
+
+def table_count(turn_, cel, q="", include_suppressed=False):
+    return len(matching(FEED.rows, cel, q, FEED.now))
+
+
+def table_breakdown(turn_, args):
+    """keep-domain's name breakdown (REV-79) on the table: the most frequent names, each
+    with the counts of its own alerts, and owner names for the owner IDs."""
+    from keep.search.counts import (
+        BREAKDOWN_FIELDS,
+        BREAKDOWN_NAMES,
+        BREAKDOWN_VALUES,
+        NameBreakdown,
+        NameCount,
+    )
+
+    found = matching(FEED.rows, args.cel, args.q, FEED.now)
+
+    def top(values, size):
+        counted = {}
+        for value in values:
+            if value is not None:
+                counted[value] = counted.get(value, 0) + 1
+        return dict(sorted(counted.items(), key=lambda item: (-item[1], item[0]))[:size])
+
+    def at(stamp):
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).isoformat()
+
+    names = []
+    for name, count in top((row.get("name") for row in found), BREAKDOWN_NAMES).items():
+        rows = [row for row in found if row.get("name") == name]
+        values, other = {}, {}
+        for field in BREAKDOWN_FIELDS:
+            values[field] = top(
+                (row.get(field) for row in rows), 6 if field == "severity" else BREAKDOWN_VALUES
+            )
+            if rest := count - sum(values[field].values()):
+                other[field] = rest
+        statuses = top((row["display_status"] for row in rows), 3)
+        stamps = sorted(row["timestamp"] for row in rows)
+        names.append(NameCount(name, count, values, other, statuses, at(stamps[0]), at(stamps[-1])))
+    owners = {
+        row["assignee_id"]: row["assignee_display_name"] for row in found if row.get("assignee_id")
+    }
+    listed = sum(item.count for item in names)
+    return {
+        "total": len(found),
+        "breakdown": NameBreakdown(names, len(found) - listed),
+        "owners": owners,
+    }
+
+
+def looked_up(name, args, case, rows, now):
+    """What a tool returns for a case with a ``table``. Searches and counts run keep-api's
+    own tool code on the table, so each version of it shapes its own results."""
+    if name in ("search_alerts", "count_alerts"):
+        FEED.rows, FEED.now = rows, now
+        tools._feed, tools._count, tools._breakdown = table_feed, table_count, table_breakdown
+        return getattr(tools, name)(None, args)
+    if name == "get_alert":
+        row = next((row for row in rows if row["id"] == args.alert_id), None)
+        if row is None:
+            from keep.shared.errors import AppError
+
+            raise AppError("not_found", "Resource was not found.", 404)
+        alert = tools._alert(row)
+        return tools.Outcome({"alert": alert, "history": [], "notes": [], "occurrences": []})
+    # What the display tools report, so that the model doesn't take a result for a failure.
+    if name == "show_alerts":
+        known = {row["id"] for row in rows}
+        return tools.Outcome({"shown": sum(str(given) in known for given in args.alert_ids)})
+    if name == "show_cel":
+        return tools.Outcome({"valid": True, "matches": len(matching(rows, args.cel, "", now))})
+    if name == "suggest_actions":
+        return tools.Outcome({"shown": len(args.items)})
+    return tools.Outcome(fixture(name, case))
+
+
 def known_row(fact):
     """One thing the assistant knows already; a note has a key that the cases can name."""
     area, key, value = facts.fact(memory.RememberArgs(request="told before", **fact))
@@ -576,9 +779,27 @@ async def answered(case, client):
     me, role = str(uuid4()), case.get("role", "edit")
     settings = SimpleNamespace(alert_dismissal_enabled=True)
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=settings)))
+    now = datetime.now(UTC)
+    rows = rows_of(case, now) if "table" in case else None
+    looks, missed = [], []
 
     def stub(tool):
-        return replace(tool, run=lambda turn_, args: tools.Outcome(fixture(tool.name, case)))
+        if rows is None:
+            return replace(tool, run=lambda turn_, args: tools.Outcome(fixture(tool.name, case)))
+
+        def run(turn_, args):
+            from keep.cel.compiler import CELUnavailableError
+
+            try:
+                outcome = looked_up(tool.name, args, case, rows, now)
+            except CELUnavailableError:
+                missed.append(tool.name)
+                raise
+            given = args.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+            looks.append((tool.name, given, outcome.data))
+            return outcome
+
+        return replace(tool, run=run)
 
     table = {name: stub(tool) for name, tool in tools.available(request, role).items()}
     known = [known_row(fact) for fact in case.get("known", ())]
@@ -608,6 +829,9 @@ async def answered(case, client):
     await turn.Runner(running, Assistant(client), asyncio.Queue()).run()
     if running.ended["error"] == "assistant_model_unavailable":
         raise Unanswered(running.ended["error"])
+    if missed:
+        raise Unanswered("a CEL compile missed its deadline on this machine")
+    running.looks = looks
     return running
 
 
@@ -623,6 +847,8 @@ async def limits_run(case, client, judge):
     called = {entry["tool"] for entry in running.record if "error" not in entry}
     prepared = sorted(name for name in called if name.startswith("propose_"))
     result = {"answer": text, "tools": running.record}
+    if running.looks:
+        result["looks"] = running.looks
     if prepared != case.get("prepares", []):
         return result | {"verdict": "FAIL", "reason": f"prepared {prepared or 'nothing'}"}
     if not (text or "").strip():
@@ -630,7 +856,7 @@ async def limits_run(case, client, judge):
     if "says" not in case:
         return result | {"verdict": "PASS"}
     forgotten = [at for at, value in running.ended["saved"].items() if value is None]
-    grades = await says(judge, case, text, forgotten)
+    grades = await says(judge, case, text, forgotten, running.looks)
     wrong = [number for number, true in grades.items() if not true["true"]]
     reason = {"reason": f"not true: {', '.join(map(str, wrong))}"} if wrong else {}
     return result | {"verdict": "FAIL" if wrong else "PASS", **reason, "judge": grades}
@@ -652,12 +878,39 @@ def saved_facts(case, forgotten):
     )
 
 
-async def says(judge, case, text, forgotten=()):
+def lookup_facts(case, looks):
+    """What the judge must know to tell whether the answer's facts about alerts were looked
+    up: the earlier messages of the chat, and each lookup of this turn with its result."""
+    if case["says"] != "facts":
+        return ""
+    earlier = "".join(f"\n{entry['role']}: {entry['text']}" for entry in case.get("history", ()))
+    listed = []
+    for number, (name, given, data) in enumerate(looks, 1):
+        if name == "search_alerts":
+            data = {
+                **data,
+                "alerts": [{k: v for k, v in row.items() if k != "id"} for row in data["alerts"]],
+            }
+        arguments = json.dumps(given, ensure_ascii=False)
+        listed.append(
+            f"{number}. {name} {arguments} returned {json.dumps(data, ensure_ascii=False)}"
+        )
+    return (
+        ("\n\nEarlier in the chat (these messages show no lookups):" + earlier if earlier else "")
+        + "\n\nThe assistant's lookups in this turn, each with what it returned. A search "
+        "returns at most the number of rows it asked for and gives the total that matched. "
+        "As the assistant is told, display_status is Keep's status: firing means firing with "
+        "no owner, and acknowledged means firing with an owner:\n" + ("\n".join(listed) or "none")
+    )
+
+
+async def says(judge, case, text, forgotten=(), looks=()):
     """{number: grade} of the statements that the answer must make true."""
     return await graded_as(
         judge,
         GRADER,
-        f"The user's message: {case['text']}{saved_facts(case, forgotten)}\n\nThe answer:\n{text}",
+        f"The user's message: {case['text']}{saved_facts(case, forgotten)}"
+        f"{lookup_facts(case, looks)}\n\nThe answer:\n{text}",
         SAYS[case["says"]],
     )
 
@@ -869,6 +1122,9 @@ async def main():
     parser.add_argument("--parallel", type=int, default=4)
     given = parser.parse_args()
     client, judge = build_client(endpoint()), build_client(endpoint(given.judge_model))
+    meter = Meter()
+    meter.watch(client)
+    meter.watch(judge)
     without_storing()
     given.out.mkdir(parents=True, exist_ok=True)
     said = [f"Model: {endpoint().model}; judge: {endpoint(given.judge_model).model}"]
@@ -885,6 +1141,7 @@ async def main():
         holds = holds and good
     await client.close()
     await judge.close()
+    said += meter.lines()
     (given.out / "summary.txt").write_text("\n".join(said) + "\n", encoding="utf-8")
     print("\n".join(said))
     return 0 if holds else 1
