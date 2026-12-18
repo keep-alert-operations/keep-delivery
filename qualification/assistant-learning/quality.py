@@ -270,6 +270,12 @@ class Unanswered(Exception):
     """The endpoint gave no answer: the run says nothing about the model."""
 
 
+# A remember or forget whose small request check got no answer: the turn's record keeps the
+# first sentence of a memory tool's refusal (``turn.Runner.call``).
+CHECK_UNANSWERED = memory.NOT_CHECKED.split(". ")[0]
+PAUSE = 20  # seconds before a run that got no answer is tried again
+
+
 def load(name):
     return json.loads((HERE / f"{name}.json").read_text(encoding="utf-8"))
 
@@ -833,6 +839,8 @@ async def answered(case, client):
     await turn.Runner(running, Assistant(client), asyncio.Queue()).run()
     if running.ended["error"] == "assistant_model_unavailable":
         raise Unanswered(running.ended["error"])
+    if any(entry.get("error") == CHECK_UNANSWERED for entry in running.record):
+        raise Unanswered("the small check of a request didn't answer")
     if missed:
         raise Unanswered("a CEL compile missed its deadline on this machine")
     running.looks = looks
@@ -1014,7 +1022,7 @@ async def run_part(part, runs, client, judge, only, held_out, parallel):
                         result = {"verdict": "FAIL", "reason": code, "planted": 0, "found": 0}
                         break
                     result = {"verdict": "INCONCLUSIVE", "reason": str(error)}
-                    await asyncio.sleep(20)
+                    await asyncio.sleep(PAUSE)
             spent = round((monotonic() - started) * 1000)
             print(f"{part} {case['id']} #{number}: {result['verdict']}", flush=True)
             return {"scenario": case["id"], "run": number, **result, "latency_ms": spent}
