@@ -1,0 +1,106 @@
+diff --git a/src/keep/assistant/memory.py b/src/keep/assistant/memory.py
+index fb22674..48b020c 100644
+--- a/src/keep/assistant/memory.py
++++ b/src/keep/assistant/memory.py
+@@ -93,8 +93,15 @@ REPEATS = (
+ )
+ # Hebrew writes "that", "and", "the", "in", "to", "from" and "as" as a letter in front of
+ # the next word, so "תזכור שפרוד זה" holds the word פרוד. Code can't tell such a letter from
+-# one that belongs to the word, so the model is asked once.
++# one that belongs to the word. The request check reports the word as the user would write
++# it alone, and decides; without that the model is asked once. Asked to choose, the model
++# chose wrong in about a third of the turns whenever the assistant's prompt changed, while
++# the check's own prompt doesn't change with it.
+ JOINED = re.compile(r"[ובהלמשכ][\u05d0-\u05ea]{2}")
++BARE = (
++    "Nothing was saved yet: in “{word}”, “{letter}” is a word of its own that joins it to the "
++    "sentence. Call remember again with word “{bare}”."
++)
+ JOINS = (
+     "Nothing was saved yet: in Hebrew, “{letter}” in front of a word can be a word of its own "
+     "(ש that, ו and, ה the, ב in, ל to, מ from, כ as). If it is one in “{word}”, call "
+@@ -525,9 +532,14 @@ def remember(turn, args):
+             "Nothing was saved: word must be a word or phrase the user wrote in this chat."
+         )
+     _own(turn, args)
+-    if area == "words" and JOINED.match(key) and key not in known.joined:
+-        known.joined.add(key)
+-        raise ToolRefused(JOINS.format(letter=key[0], word=key, bare=key[1:]))
++    if area == "words" and JOINED.match(key):
++        stated = (known.verdict or {}).get("word")
++        stated = facts.word_key(stated) if isinstance(stated, str) else ""
++        if stated == key[1:]:
++            raise ToolRefused(BARE.format(letter=key[0], word=key, bare=key[1:]))
++        if stated != key and key not in known.joined:
++            known.joined.add(key)
++            raise ToolRefused(JOINS.format(letter=key[0], word=key, bare=key[1:]))
+     if area == "notes":
+         # Said again, a note stays one note with a new date. When it takes the place of
+         # another, only one of the two is left.
+@@ -681,6 +693,11 @@ it doesn't state in its own words ("the severity of that alert" states no severi
+ writing their names ("remember these", "the ones you listed").
+ - called: the name of their own that the user gives to the things they list or point at, \
+ word for word ("save those as our databases" gives them the name "our databases").
++- word: the word or short name the user defines for something ("prod means payments-eu" \
++defines prod), as they would write it on its own. In Hebrew, leave out a letter that only \
++joins it to the sentence (ש that, ו and, ה the, ב in, ל to, מ from, כ as) and keep one that \
++belongs to the word: "תזכור שקפקה זה kafka-eu-1" defines קפקה, "תזכור: מונגו זה ledger-db" \
++defines מונגו.
+ - later: the part that asks the assistant to do or report something by itself at a later \
+ time, without being asked again, word for word ("send me a report every Friday", "tell me \
+ when it is resolved"). The user's own plans and how the assistant should answer are not that.
+@@ -713,6 +730,7 @@ VERDICT = {
+             "language": {"type": "string", "description": "Its English name."},
+             "names_shown": {"type": "boolean"},
+             "called": {"type": "string"},
++            "word": {"type": "string"},
+             "later": {"type": "string"},
+             "from_data": {"type": "string"},
+         },
+diff --git a/tests/unit/test_assistant_memory.py b/tests/unit/test_assistant_memory.py
+index 8e40885..a1f20c1 100644
+--- a/tests/unit/test_assistant_memory.py
++++ b/tests/unit/test_assistant_memory.py
+@@ -620,6 +620,42 @@ def test_a_hebrew_word_that_may_hold_a_joined_letter_goes_back_once(
+     assert list(asked.memory.changes) == [("words", "פרוד")]
+ 
+ 
++def test_the_check_decides_a_joined_hebrew_letter(memory, scripted, monkeypatch):  # noqa: F811
++    """Requirements: REV-83; assistant 13. Asked to choose, the model saved שקפקה for קפקה
++    in about a third of the turns whenever the system prompt changed. The request check,
++    whose prompt doesn't change with the assistant's, reports the word as the user would
++    write it alone, so the model gets one answer instead of a choice."""
++    message = "תזכור שקפקה זה kafka-eu-1"
++    word = {"what": "word", "meaning": "kafka-eu-1"}
++    _, fake, asked = ask(
++        message,
++        [
++            remember(message, word="שקפקה", **word),
++            verdict(remember=True, word="קפקה"),
++            remember(message, word="שקפקה", **word),  # the same word again is refused again
++            remember(message, word="קפקה", **word),
++            text(""),
++        ],
++        monkeypatch=monkeypatch,
++    )
++    assert list(asked.memory.changes) == [("words", "קפקה")]
++    errors = [
++        json.loads(request[2]["messages"][-1]["content"][-1]["content"]).get("error", "")
++        for request in fake.requests[2:4]
++    ]
++    assert all("word “קפקה”" in error and "belongs to the word" not in error for error in errors)
++    # A letter of the word's own: saved at once, without asking.
++    message = "תזכור: מונגו זה ledger-db"
++    word = {"what": "word", "word": "מונגו", "meaning": "ledger-db"}
++    _, fake, asked = ask(
++        message,
++        [remember(message, **word), verdict(remember=True, word="מונגו"), text("")],
++        monkeypatch=monkeypatch,
++    )
++    assert list(asked.memory.changes) == [("words", "מונגו")]
++    assert "error" not in last_result(fake)
++
++
+ @pytest.mark.parametrize(
+     "shown,points,saved",
+     [
