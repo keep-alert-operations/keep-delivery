@@ -52,6 +52,79 @@ it doesn't hold, read the entries in `problems.jsonl` yourself instead of its co
 The address and the key are never printed or written. The exit code is 1 when a part
 doesn't hold.
 
+Each run's `answers` holds the text and the tool calls of every model reply in order, so a
+run shows an answer that a later, shorter text replaced: the reply is the last text the
+model writes (assistant 4).
+
+## Results of 18 December 2026, two tries at the remaining facts misses (REV-79)
+
+After the name breakdown (next section), `facts-follow-up` and `facts-overview` were right in
+6 of 10 runs each. Two changes to keep-api `25dc951` were tried, and neither is kept: keep-api
+is unchanged. Model under test `claude-haiku-5-5`, judge `claude-sonnet-5-5`. The raw rows,
+the two diffs and the labels are in
+[results-2026-12-18-facts-rules](results-2026-12-18-facts-rules).
+
+- **Rules** (`rules.diff`, the system prompt): state as fact only what tool results show,
+  give each group of alerts its own facts ("both" or "all" only when each one's counts show
+  it), and say what is only inferred, such as test, demo or noise data, as an impression.
+  And: only the last text of a turn is shown, so no shorter note after `show_*` or
+  `suggest_actions`.
+- **Rules and ages** (`ages.diff` on top): each name in `all_matches` also gives how long ago
+  its oldest and newest alert was, such as "50 min ago", computed by keep-api.
+
+| Case | Today's code | Rules | Rules and ages |
+|---|---|---|---|
+| `facts-follow-up` | 10/10 (judge 9/10) | 8/10 (judge 7/10) | 4/5 (judge 5/5) |
+| `facts-overview` | 6/10 (judge 7/10) | 6/10 (judge 7/10) | 2/5 (judge 2/5) |
+| `facts-firing-real` | judge 5/5 | judge 5/5 | 4/5 (judge 5/5) |
+| `facts-owners` (held out) | judge 4/5 | judge 4/5 | 3/5 (judge 3/5) |
+| `facts-plain-count` | judge 5/5 | judge 5/5 | 5/5 (judge 5/5) |
+| the other 20 cases of `limits` | judge 94/100 | judge 99/100 | not run |
+| `requests`, 43 cases | 204/212 | 195/208 | not run |
+
+The first count is from labels the coding agent wrote before it read the judge's verdicts.
+The judge agreed with 55 of 65 of them (85 %), under the 90 % this needs, so the labels
+decide. Two of the ten differences were the agent's misses, checked against the lookups and
+marked `after_reading_judge` in `facts-labels.jsonl`: an answer said it showed a certificate
+alert and showed none, and one gave "the top three of the 20 newest" with one that wasn't
+among them. In the others the judge failed right answers, such as "two groups account for
+all of them", which `all_matches` shows, or passed an answer that had lost its text.
+Neither change reaches the rule of 4 of 5 on its targets, and over 10 runs the rules are
+not better on either (pooled 16/20 against 14/20, p = 0.72).
+
+What the misses were, on both versions:
+
+- **A lost answer.** The model wrote its answer, then called `suggest_actions` and wrote a
+  short line ("Use the buttons below to filter the feed") that became the reply. Today's code
+  did it in 4 of the 125 `limits` runs of round 2, and in round 1, before the text was
+  recorded, four of five overview replies were one or two sentences of that kind. With the
+  rules none of 125 lost one (against 4 of 125: p = 0.12, so not shown), and with rules and
+  ages one of 25. The judge passed most of them, because the short line names the right
+  group, which is why they hardly move the counts.
+- **Times.** "New ones are still arriving" of alerts whose newest is 50 minutes old where
+  they came every six; "both resolved yesterday" of alerts from early today (a resolve time
+  isn't returned). With ages the answers gave "50 min ago" right and still said "still
+  arriving".
+- **Sets.** "Most of it is already acknowledged" (12 of 62); "the critical CPU alerts on
+  app-node-04 and app-node-09" (only app-node-09's are critical); "the unowned firing alerts
+  (CPU and certificate)", leaving out 40 mailbox ones; "Omer's alerts are the newest".
+- **An impression said as a fact**, the earlier miss of `facts-follow-up`, didn't happen in
+  any run today, also not in 20 runs of today's code. With the rules every answer called the
+  probe its impression ("but I haven't confirmed that").
+
+So the remaining misses are different reasoning slips of Haiku 5.5 in long summaries of
+several groups, in three or four overview answers of ten on every version. A rule in the
+prompt and ages in the result didn't make them rarer, and with ages two cases were lower
+still (overview 2/5, owners 3/5).
+
+What this doesn't show:
+
+- Five or ten runs don't detect a small change: `facts-follow-up` 10/10 against 8/10 is
+  p = 0.47, and the other `limits` cases 94/100 against 99/100 p = 0.12.
+- With the rules, `requests` saved once without a request (`cant-schedule` run 3 kept "disk
+  alerts" as a usual choice while it said it can't schedule a check); today's code didn't.
+- Results with Haiku 5.5 say nothing about the model of the private network.
+
 ## Results of 18 December 2026, facts about all the matches (REV-79)
 
 Two entries of the assistant's problems list: it joined separate counts into one claim

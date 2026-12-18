@@ -208,13 +208,17 @@ GRADES = {
 
 
 class Recorder:
-    """The model client, with the tool calls it answered."""
+    """The model client, with the text and the tool calls of each of its replies, so that
+    a run shows an answer that a later, shorter text replaced (the reply is the last text,
+    assistant 4)."""
 
     def __init__(self, client):
         self.client, self.provider, self.answers = client, client.provider, []
 
     async def complete(self, *args, **kwargs):
         reply = await self.client.complete(*args, **kwargs)
+        if (reply.text or "").strip():
+            self.answers.append({"text": reply.text})
         self.answers += [{"tool": call.name, **call.arguments} for call in reply.tool_calls]
         return reply
 
