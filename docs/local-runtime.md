@@ -229,6 +229,15 @@ none. `unresolved` lists alerts whose latest source event is missing, which keep
 provider. Each filled alert gets a new projection version, so search shows its
 provider once the indexer applies it.
 
+## Alert environment upgrade (REV-85)
+
+REV-85 adds `environment` to every search document, so upgrade a stack from before
+it with the rebuild above (Start applies migration 0075 first). Nothing needs
+filling: existing v2 alerts keep a NULL column, which reads as production, and v1
+alerts have no environment. Restart local v2 after the rebuild, as above. The
+demo payloads of `scripts/local_v2_verify.py` send no environment, so their alerts
+are production and keep their keys.
+
 ## Always-on correlation and maintenance (REV-39)
 
 Correlation rules and maintenance windows have no capability gate. Per-rule and

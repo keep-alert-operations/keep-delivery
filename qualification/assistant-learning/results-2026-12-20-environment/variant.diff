@@ -1,0 +1,13 @@
+The variant: the candidate (keep-api feat/alert-environment) with environment left out of
+the CEL field list of the system prompt only. Alert rows, the all-matches breakdown and the
+names note still carry it.
+
+--- a/src/keep/assistant/prompt.py
++++ b/src/keep/assistant/prompt.py
+@@ def cel_fields():
+     profile = describe_profile("feed")
+     parts = []
+     for item in profile.fields:
++        if item.name == "environment":
++            continue
+         text = f"{item.name} ({item.type}"
