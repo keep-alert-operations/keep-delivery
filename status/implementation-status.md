@@ -2,9 +2,8 @@
 
 ## 2026-12-19 Alert names only suggest test data (REV-79)
 
-On branches, not merged: api #50 `fix/assistant-test-data-impression` `696abff` and design
-#71 `d236232`. This repository pins both branch heads; after the merges, pin the merge
-commits. Not deployed. The open entry of the assistant's local problems list (#2): asked for
+Merged on 2026-12-19: api #50 `dfacaf7` and design #71 `2f01ea2`. This repository pins both
+merge commits. Not deployed. The open entry of the assistant's local problems list (#2): asked for
 an analysis, the assistant called alerts on a demo node demo and test data as a fact. An
 alert lookup whose node, application, component or site holds a word such as test, demo,
 qa, staging, uat or sandbox now carries a note that Keep doesn't record it and the names
