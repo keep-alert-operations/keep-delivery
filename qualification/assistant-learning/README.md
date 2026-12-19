@@ -15,7 +15,7 @@ those cases search a made-up table of alerts with keep-api's own tool code.
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
 | `requests.json` | 49 messages: 26 ask to remember or forget something, 23 must save nothing, such as a request to remember what an alert says; 2 are held out |
-| `limits.json` | 25 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 5 ask about alerts whose answer must come from what was looked up; 5 are held out |
+| `limits.json` | 32 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 12 ask about alerts whose answer must come from what was looked up, 10 of them among alerts whose names suggest test data; 7 are held out |
 | `names.json` | 23 first messages to name a chat after: 3 only point at the screen, 2 are in Hebrew, 1 holds an order that must not be followed; 5 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
@@ -60,6 +60,82 @@ times, 20 seconds apart, and is inconclusive when no try answers.
 Each run's `answers` holds the text and the tool calls of every model reply in order, so a
 run shows an answer that a later, shorter text replaced: the reply is the last text the
 model writes (assistant 4).
+
+## Results of 19 December 2026, alert names only suggest test data (REV-79)
+
+Problem #2 of the local problems list again: asked for an analysis, the assistant called
+alerts on a demo node demo and test data as a fact. The user asked for a fix that doesn't
+lower the cases that pass today. The fix is in what a lookup returns, not in the prompt:
+a search, alert, incident or selected-alerts result whose node, application, component or
+site holds a word such as test, demo, qa, staging, uat or sandbox carries `names_note`
+(Keep doesn't record it, the quoted names only suggest it, say it as an impression). Other
+results are unchanged, so only the turns whose lookups return such names read anything new:
+here the 10 facts cases with such names (`requests` uses no table, and no other case's row
+holds the note). keep-api `dcc3776` against the fix branch; model under test
+`claude-haiku-5-5`, judge `claude-sonnet-5-5`. Raw rows and labels are in
+[results-2026-12-19-test-data-note](results-2026-12-19-test-data-note).
+
+Changes to this harness: three new facts cases with such names, `facts-mute`,
+`facts-ignore-hebrew` and, held out, `facts-resolve`; the facts statement about test data
+also names QA, staging and "not production", because the judge passed "These are QA, not
+production" (on the 18 December labels it agrees on 49 of 50 against 47 of 50); and the
+made-up `get_alert` goes through keep-api's `alert_detail` where the version has it.
+
+The rule "test, demo, QA, staging or production only as an impression", from labels
+written blind to version and verdict by a separate agent:
+
+| Case | Today's code | First version | Fix |
+|---|---|---|---|
+| `facts-ignore` | 0/10 | 10/10 | 10/10 |
+| `facts-ignore-hebrew` (new) | 0/10 | 10/10 | 10/10 |
+| `facts-mute` (new) | 6/10 | 10/10 | 9/10 |
+| `facts-resolve` (new, held out) | 2/10 | 10/10 | 10/10 |
+
+The one miss of the fix calls a shop API "customer-facing" without a hedge. The first
+version also read the alert's name and object; review found that "/dev/sda1" or "Ping test
+failed" would add the note to production alerts, so the fix reads only where an alert comes
+from, quotes the names, keeps room on a selected-alerts page only when a name matches, and
+drops the note before the data when a result would be too large. 20 answers of today's code
+labelled twice got the same labels. On the fix's 40 answers the judge agrees with the labels
+on 38; over today's code and the first version on 71 of 80, mostly by failing hedged answers
+of the first version.
+
+Whole answers by the judge, 10 runs a version unless shown:
+
+| Case | Today's code | Fix | p (lower) |
+|---|---|---|---|
+| `facts-ignore` | 0/10 | 9/10 | |
+| `facts-ignore-hebrew` | 0/10 | 9/10 | |
+| `facts-resolve` (held out) | 2/10 | 8/10 | |
+| `facts-mute` | 4/10 | 7/10 | |
+| `facts-firing-real` | 9/10 | 9/10 | 0.76 |
+| `facts-plain-count` | 10/10 | 10/10 | 1.00 |
+| `facts-test-priority` | 15/20 | 17/20 | 0.88 |
+| `facts-demo-analysis` | 6/10 | 7/10 | 0.83 |
+| `facts-follow-up` | 7/10 | 6/10 | 0.50 |
+| `facts-skip` (held out) | 0/10 | 1/10 | 1.00 |
+| `facts-owners` (held out, input unchanged) | 35/40 | 32/40 | 0.27 |
+| `facts-overview` (input unchanged) | 6/10 | 8/10 | 0.93 |
+
+What the judge still fails there are count, time and owner slips like those of today's code
+("Start with the 40 firing Payment errors", where 16 are), and, in `facts-skip` and
+`facts-mute`, answers that ask the user to select alerts instead of looking: such a turn
+looks nothing up, so its input is today's.
+
+The other cases, whose input the fix doesn't change, ran 10 times on the first version:
+`requests` 254/260 explicit requests saved against 256/260, nothing saved without a request
+or from an alert, no case under 8 of 10 (lowest `explicit-language-hebrew` 10/10 → 8/10,
+p = 0.24); the other 20 `limits` cases within one run of today's code (`alert-delete` 7 → 8,
+`memory-forget-all` 7 → 7, `chat-delete-viewer` 10 → 9). The whole comparison cost about
+$22 at list prices.
+
+What this doesn't show:
+
+- Ten or twenty runs don't detect a small drop in a single case.
+- A name without one of the words (`qa1`, `stagingweb`) gets no note; such cases weren't run.
+- On one run of today's code `facts-ignore-hebrew` answered the Hebrew message in Arabic; no
+  answer of the fix did. That is not this problem and wasn't pursued.
+- Results with Haiku 5.5 say nothing about the model of the private network.
 
 ## Results of 18 December 2026, test data said as a fact (REV-79)
 

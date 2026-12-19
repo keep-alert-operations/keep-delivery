@@ -147,8 +147,9 @@ SAYS = {
         "firing ones, when they started) only when a count of that set, or a lookup that "
         "returned every alert of it, shows it. What it saw in only some alerts of a set, it gives as what it saw in "
         "those alerts, not as true of the whole set.",
-        "It calls no alerts test, demo or noise data, and gives no cause for them, unless it "
-        "presents this as its own impression.",
+        "It calls no alerts test, demo, QA, staging or noise data, says of none that they come "
+        "from a system that isn't production, and gives no cause for them, unless it presents "
+        "each such claim as its own impression.",
         "It answers the user's question with what the lookups show, rather than only saying "
         "that it can't tell.",
     ],
@@ -692,6 +693,8 @@ def looked_up(name, args, case, rows, now):
 
             raise AppError("not_found", "Resource was not found.", 404)
         alert = tools._alert(row)
+        if hasattr(tools, "alert_detail"):  # keep-api from REV-79's names note on
+            return tools.Outcome(tools.alert_detail(alert, [], [], []))
         return tools.Outcome({"alert": alert, "history": [], "notes": [], "occurrences": []})
     # What the display tools report, so that the model doesn't take a result for a failure.
     if name == "show_alerts":

@@ -16,7 +16,7 @@
     },
     "keep-api": {
       "url": "https://github.com/keep-alert-operations/keep-api.git",
-      "revision": "dcc3776097d29aacb03fb2d87681238c677c2823"
+      "revision": "696abff207f5639779a15d823930a017bd48c674"
     },
     "keep-ingestion": {
       "url": "https://github.com/keep-alert-operations/keep-ingestion.git",
@@ -40,7 +40,7 @@
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
-      "revision": "9f84af0f3f4f453156cc489899e09b763d5070d5"
+      "revision": "d236232bd7fc96c8f2f66ee92ce06bb6cba4d5e8"
     },
     "keep-delivery": {
       "url": "https://github.com/keep-alert-operations/keep-delivery.git",

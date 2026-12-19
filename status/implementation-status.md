@@ -1,5 +1,25 @@
 # Implementation status
 
+## 2026-12-19 Alert names only suggest test data (REV-79)
+
+On branches, not merged: api #50 `fix/assistant-test-data-impression` `696abff` and design
+#71 `d236232`. This repository pins both branch heads; after the merges, pin the merge
+commits. Not deployed. The open entry of the assistant's local problems list (#2): asked for
+an analysis, the assistant called alerts on a demo node demo and test data as a fact. An
+alert lookup whose node, application, component or site holds a word such as test, demo,
+qa, staging, uat or sandbox now carries a note that Keep doesn't record it and the names
+only suggest it; no prompt change, so no other turn's model input changes.
+
+- Executed on 2026-12-19 on the branches:
+  - keep-api: the 307 assistant unit tests and ruff on the changed files pass;
+  - delivery's assistant unit tests against the keep-api branch pass (15);
+  - smoke S1 to S4 passed on GitHub with the keep-api change, run `14da7c19`;
+  - assistant quality harness, `qualification/assistant-learning` (README, results of
+    19 December): the test-data rule by blind labels 8/40 → 39/40 on the four cases that
+    show it; no case that passes today is lower with p < 0.05 or under 8 of 10.
+- Not verified: the model of the private network, and a live turn on the local stack before
+  the merge.
+
 ## 2026-12-18 What the assistant remembers: alert values and Hebrew joined letters (REV-83)
 
 Merged on 2026-12-18: api #49 `dcc3776` and design #70 `9f84af0`. This repository pins both
