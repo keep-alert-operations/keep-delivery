@@ -1,5 +1,23 @@
 # Implementation status
 
+## 2026-12-19 View alert shows only the alert's version's fields (REV-28)
+
+Merged on 2026-12-19: design #72 `ac97e13` and frontend #71 `7e3141c`. This repository pins both
+merge commits. Not deployed. The alert detail's View alert modal printed the whole detail
+response, so a v2 alert showed `object` as null and a v1 alert showed `component`, `site`,
+`impact`, `runbook_url` and `name` as null. It now leaves out the source fields the alert's
+schema version does not have; fields both versions have stay. The user's decision is recorded
+under REV-28 (no new REV number).
+
+- Executed on 2026-12-19 on the branch code:
+  - keep-frontend: the two new browser tests in `v1-fields.spec.ts` fail on the old code and
+    pass with the change; the whole file passes (10 tests); type check, formatting and the CI
+    check pass;
+  - keep-design: `check_docs.py` and the CI check pass;
+  - smoke S1 to S4 passed on GitHub, run `a7d52878`.
+- Not verified: the modal on the live local stack (the browser tests use mocked alerts), the
+  rest of the browser suite, and anything on OpenShift.
+
 ## 2026-12-19 Alert names only suggest test data (REV-79)
 
 Merged on 2026-12-19: api #50 `dfacaf7` and design #71 `2f01ea2`. This repository pins both
