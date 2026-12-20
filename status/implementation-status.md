@@ -2,10 +2,11 @@
 
 ## 2026-12-20 Deleting a preset removes the dashboard panels that use it (REV-88)
 
-Branch `feat/delete-preset-with-panels` in design, api, frontend and this repository; not
-merged or deployed. This repository pins the branch heads: design `d12d6b6`, api `4bc037c`
-(pyproject and lock: that reference and the content hash only) and frontend `2072138`;
-merge commits keep them valid. A preset that dashboard panels use could not be deleted (`409
+Merged on 2026-12-20: design #78 `50ae737`, api #53 `25090be`, frontend #78 `8738ee1` and this
+repository's #121 `0588b24`; not deployed. This repository pins design `d12d6b6` and api
+`4bc037c`, the branch heads, which the merge commits keep valid (pyproject and lock: that
+reference and the content hash only), and frontend `f902b12`, which adds frontend #79 below.
+A preset that dashboard panels use could not be deleted (`409
 preset_in_use`). Now the delete dialog lists each dashboard and its panels, and a delete
 that sends `If-References-Match` with the listed set's `reference_revision` removes exactly
 those panels and the preset in one transaction; each dashboard gets a new revision and an
@@ -26,9 +27,18 @@ writes nothing; without the header a used preset is still refused as before. No 
     other panel, a history revision 2 and the preset gone (404).
   - `verify_documents.py` (REV-01..REV-88), `check_context.py`, `check_contracts.py` and
     `context.py check` pass; design `check_docs.py` passes. Smoke S1–S4 on GitHub passed.
-- Found, not fixed here: on the presets list, a row's ⋯ menu that opens over the next row is
-  covered by that row's link, so choosing an item there opens the next preset instead.
-  It predates this change.
+- Frontend #79 `f902b12`, found during this work and older than it: on the presets list, a
+  row's ⋯ menu that opened over the next row was covered by that row's link, so choosing an
+  item there opened the next preset instead. A row with an open menu now sits above the rows
+  after it (`.alert-link-row:has(.menu-pop)`, which replaces the Feed rows' own rule). No REV
+  number. Executed on 2026-12-20 on the branch code: the new `ui-cleanup.spec.ts` case fails
+  on the old code, and with the change that file's 6 cases and the 14 cases of
+  `alert-name`, `link-incident` and `redesign` pass (mocked, Chrome); type check, formatting
+  and the CI check pass; smoke S1–S4 on GitHub passed, run `920f7845`.
+- This pin: `context.py check`, `check_context.py` and `verify_documents.py` on a full
+  workspace layout at the pinned revisions, and smoke S1–S4 on GitHub with this branch's
+  content.
+- Not verified for frontend #79: Firefox and Safari.
 
 ## 2026-12-20 Find bar floats top right, CEL editor closes brackets and quotes
 
