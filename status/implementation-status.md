@@ -1,5 +1,33 @@
 # Implementation status
 
+## 2026-12-20 Deleting a preset removes the dashboard panels that use it (REV-88)
+
+Branch `feat/delete-preset-with-panels` in design, api, frontend and this repository; not
+merged or deployed. A preset that dashboard panels use could not be deleted (`409
+preset_in_use`). Now the delete dialog lists each dashboard and its panels, and a delete
+that sends `If-References-Match` with the listed set's `reference_revision` removes exactly
+those panels and the preset in one transaction; each dashboard gets a new revision and an
+`updated` activity by the deleting user. A changed set answers `409 references_changed` and
+writes nothing; without the header a used preset is still refused as before. No migration.
+
+- Executed on 2026-12-20 on the branch code:
+  - keep-delivery, against a throwaway PostgreSQL 18 cluster: the four new tests in
+    `test_configuration_deletion.py` and the extended references test fail on main's API
+    (`preset_in_use`, `KeyError: 'panel_title'`) and pass on the branch; with the
+    configuration counts and dashboard panel tests, 56 passed. keep-api `ruff check` passes
+    and its 696 unit tests pass.
+  - keep-frontend: `prettier --check` and `tsc --noEmit` pass; the 13 mocked browser tests
+    in `configuration-history.spec.ts` pass on the branch UI served on 3443, and the six new
+    dialog tests fail on main's UI.
+  - Real local stack, API restarted on the branch code: as local-editor, deleting a used
+    preset from its page through the dialog left its dashboard at revision 2 with only the
+    other panel, a history revision 2 and the preset gone (404).
+  - `verify_documents.py` (REV-01..REV-88), `check_context.py`, `check_contracts.py` and
+    `context.py check` pass; design `check_docs.py` passes. Smoke S1–S4 on GitHub passed.
+- Found, not fixed here: on the presets list, a row's ⋯ menu that opens over the next row is
+  covered by that row's link, so choosing an item there opens the next preset instead.
+  It predates this change.
+
 ## 2026-12-20 Find bar floats top right, CEL editor closes brackets and quotes
 
 Merged on 2026-12-20: frontend #75 `d125bab`, frontend #76 `cd666d9` with design #77 `40fe1f9`,

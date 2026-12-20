@@ -327,6 +327,206 @@ def test_protected_job_from_before_rev87_keeps_its_gated_path(configuration, rea
     assert written(real_db, preset["id"]) == (2, 2, 1)
 
 
+def _panel(kind, preset=None, x=0, y=0, w=3, h=2, **fields):
+    """One panel body in its wire shape (as the dashboard panel tests send it)."""
+    panel = {"id": str(uuid4()), "type": kind, "title": None, "x": x, "y": y, "w": w, "h": h}
+    panel["link"] = None
+    if kind == "html":
+        panel.update(title="Notes", html="<p>Hi</p>")
+    elif kind == "table":
+        panel.update(preset_id=preset, rows=10)
+    elif kind == "incident_count":
+        panel.update(preset_id=preset, incident_status="both", thresholds=[])
+    else:
+        panel.update(preset_id=preset, thresholds=[])
+    return {**panel, **fields}
+
+
+def _dashboard(ungated, panels):
+    client, base, *_ = ungated
+    body = {"command_id": str(uuid4()), "name": str(uuid4()), "panels": panels}
+    response = client.post(base + "/dashboards", json=body)
+    assert response.status_code == 201, response.text
+    return response.json()["data"]
+
+
+def _reference_revision(client, base, preset):
+    response = client.get(base + "/presets/" + preset + "/references", params={"limit": 200})
+    assert response.status_code == 200, response.text
+    return response.json()["meta"]["reference_revision"]
+
+
+def _removal(revision="1", references="0" * 64, command=None):
+    return {**headers(revision, command), "If-References-Match": '"' + references + '"'}
+
+
+def _dashboard_written(real_db, dashboard):
+    """Revisions and activity recorded for one dashboard."""
+    with real_db.transaction() as conn:
+        return tuple(
+            conn.execute(query, (dashboard,)).fetchone()["n"]
+            for query in (
+                "SELECT count(*) AS n FROM dashboard_revisions WHERE id=%s",
+                "SELECT count(*) AS n FROM configuration_activity WHERE resource_id=%s",
+            )
+        )
+
+
+def test_delete_with_reference_revision_removes_exactly_its_panels(ungated, real_db):
+    """Requirements: REV-88; presets 13 and 16; dashboards 13."""
+    client, base, tenant, actor = ungated
+    used, _ = create(ungated)
+    other, _ = create(ungated)
+    removed = [
+        _panel("count", used["id"]),
+        _panel("table", used["id"], x=3, w=6, h=4),
+    ]
+    kept = [
+        _panel("count", other["id"], y=4),
+        _panel("html", x=3, y=4),
+    ]
+    first = _dashboard(ungated, removed + kept)
+    incidents = _panel("incident_count", used["id"], h=3)
+    second = _dashboard(ungated, [incidents])
+    before = {panel["id"]: panel for panel in first["panels"]}
+    references = _reference_revision(client, base, used["id"])
+    path = base + "/presets/" + used["id"]
+    command = _removal(references=references)
+    response = client.delete(path, headers=command)
+    assert response.status_code == 200, response.text
+    assert response.headers["etag"] == '"2"'
+    assert response.json()["data"] == {
+        "id": used["id"],
+        "deleted": True,
+        "revision": "2",
+        "removed_panels": "3",
+        "dashboards": sorted(
+            [{"id": first["id"], "revision": "2"}, {"id": second["id"], "revision": "2"}],
+            key=lambda item: item["id"],
+        ),
+    }
+    assert client.get(path).status_code == 404
+    current = client.get(base + "/dashboards/" + first["id"]).json()["data"]
+    assert current["revision"] == "2"
+    assert {panel["id"]: panel for panel in current["panels"]} == {
+        panel["id"]: before[panel["id"]] for panel in kept
+    }
+    emptied = client.get(base + "/dashboards/" + second["id"]).json()["data"]
+    assert emptied["revision"] == "2" and emptied["panels"] == []
+    history = client.get(base + "/dashboards/" + first["id"] + "/history/2")
+    assert history.status_code == 200, history.text
+    activity = history.json()["data"]["activity"]
+    assert activity["kind"] == "updated" and activity["changed_fields"] == ["panels"]
+    assert activity["actor_id"] == str(actor)
+    assert activity["command_id"] == command["Idempotency-Key"]
+    assert history.json()["data"]["definition"]["panels"] == current["panels"]
+    assert {panel["id"] for panel in history.json()["data"]["before_definition"]["panels"]} == set(
+        before
+    )
+    # Counts for the old dashboard revision are refused.
+    client.app.state.settings.elasticsearch_url = "https://response-controlled.invalid"
+    with real_db.transaction() as conn:
+        conn.execute("UPDATE capability_gates SET ready=true WHERE capability='search'")
+    stale = client.post(
+        base + "/dashboards/" + first["id"] + "/counts", json={"expected_revision": "1"}
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "dashboard_changed"
+    # The same command returns its receipt and writes nothing more.
+    counts = (
+        written(real_db, used["id"]),
+        _dashboard_written(real_db, first["id"]),
+        _dashboard_written(real_db, second["id"]),
+    )
+    assert counts == ((2, 2, 1), (2, 2), (2, 2))
+    assert client.delete(path, headers=command).json() == response.json()
+    assert (
+        written(real_db, used["id"]),
+        _dashboard_written(real_db, first["id"]),
+        _dashboard_written(real_db, second["id"]),
+    ) == counts
+    conflict = client.delete(path, headers={**command, "If-References-Match": '"' + "a" * 64 + '"'})
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error"]["code"] == "idempotency_conflict"
+
+
+def test_stale_reference_revision_deletes_nothing(ungated, real_db):
+    """Requirements: REV-88; presets 13 and 16."""
+    client, base, *_ = ungated
+    preset, _ = create(ungated)
+    panel = _panel("count", preset["id"])
+    dashboard = _dashboard(ungated, [panel])
+    references = _reference_revision(client, base, preset["id"])
+    added = client.put(
+        base + "/dashboards/" + dashboard["id"],
+        json={
+            "command_id": str(uuid4()),
+            "name": dashboard["name"],
+            "expected_revision": "1",
+            "panels": [panel, _panel("count", preset["id"], x=3)],
+        },
+    )
+    assert added.status_code == 200, added.text
+    path = base + "/presets/" + preset["id"]
+    stale = client.delete(path, headers=_removal(references=references))
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "references_changed"
+    assert stale.json()["error"]["fields"] == {
+        "reference_count": "2",
+        "reference_revision": _reference_revision(client, base, preset["id"]),
+        "references": path + "/references",
+    }
+    assert written(real_db, preset["id"]) == (1, 1, 0)
+    assert client.get(path).json()["data"]["revision"] == "1"
+    current = client.get(base + "/dashboards/" + dashboard["id"]).json()["data"]
+    assert current["revision"] == "2" and len(current["panels"]) == 2
+
+
+def test_reference_revision_header_is_validated_and_empty_set_deletes(ungated, real_db):
+    """Requirements: REV-88; presets 13 and 16."""
+    client, base, *_ = ungated
+    preset, _ = create(ungated)
+    path = base + "/presets/" + preset["id"]
+    for value in ("abc", "a" * 64, '"' + "A" * 64 + '"', '"' + "a" * 63 + '"', '""'):
+        refused = client.delete(path, headers={**headers(), "If-References-Match": value})
+        assert refused.status_code == 422, value
+        assert refused.json()["error"]["code"] == "invalid_command"
+    assert written(real_db, preset["id"]) == (1, 1, 0)
+    unused = _removal(references=_reference_revision(client, base, preset["id"]))
+    assert unused["If-References-Match"] == '"' + sha256(b"").hexdigest() + '"'
+    response = client.delete(path, headers=unused)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"] == {
+        "id": preset["id"],
+        "deleted": True,
+        "revision": "2",
+        "removed_panels": "0",
+        "dashboards": [],
+    }
+
+
+def test_stale_dashboard_draft_after_removal_conflicts(ungated, real_db):
+    """Requirements: REV-88; dashboards 13."""
+    client, base, *_ = ungated
+    preset, _ = create(ungated)
+    other, _ = create(ungated)
+    panels = [_panel("count", preset["id"]), _panel("count", other["id"], x=3)]
+    dashboard = _dashboard(ungated, panels)
+    references = _reference_revision(client, base, preset["id"])
+    removal = client.delete(
+        base + "/presets/" + preset["id"], headers=_removal(references=references)
+    )
+    assert removal.status_code == 200, removal.text
+    path = base + "/dashboards/" + dashboard["id"]
+    draft = {"command_id": str(uuid4()), "name": dashboard["name"], "expected_revision": "1"}
+    stale = client.put(path, json={**draft, "panels": panels})
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "revision_conflict"
+    assert client.delete(path, headers=headers("2")).status_code == 200
+    gone = client.put(path, json={**draft, "command_id": str(uuid4()), "panels": panels})
+    assert gone.status_code == 404, gone.text
+
+
 def test_resume_finishes_prepared_and_deleted_protected_jobs(configuration, real_db):
     """Requirements: REV-87 (earlier jobs); system completion 20; alert history 24."""
     client, base, store, tenant, actor = configuration
