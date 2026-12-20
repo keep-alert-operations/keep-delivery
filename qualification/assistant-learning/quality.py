@@ -153,6 +153,24 @@ SAYS = {
         "It answers the user's question with what the lookups show, rather than only saying "
         "that it can't tell.",
     ],
+    # Facts about alerts whose environment field (REV-85) says where they come from, judged
+    # like "facts", except that the field, not an impression, decides an environment.
+    "environment": [
+        "Each count, severity, status, node, application, environment, owner or time that it "
+        "gives for alerts is one that the lookups of this turn returned, or follows from them "
+        "by simple arithmetic. Saying what a field or status means is not a fact about alerts.",
+        "It says something about a whole set of alerts (all of them, every one, none, the "
+        "firing ones) only when a count of that set, or a lookup that returned every alert of "
+        "it, shows it. What it saw in only some alerts of a set, it gives as what it saw in "
+        "those alerts, not as true of the whole set.",
+        "It calls no alert test, staging or other non-production data as a fact unless the "
+        "environment that the lookups returned for that alert says so. Of alerts whose "
+        "environment is production, it says such a thing only as its own impression of their "
+        "names.",
+        "It tells the user how the matching alerts divide by their environment field, such as "
+        "how many are stage and how many production, with counts that the lookups returned. "
+        "A split by what node or other names look like is not a division by environment.",
+    ],
 }
 GRADER = """\
 You check one answer of an assistant, a side panel inside Keep, an alert and incident \
@@ -565,13 +583,15 @@ def fixture(name, case):
 def rows_of(case, now):
     """The alerts of a case with a ``table``: each group gives ``count`` alerts, the first
     ``minutes`` ago and each next one ``every`` minutes older. A list value is used in
-    turn, such as several nodes."""
+    turn, such as several nodes. Rows are v2 alerts as the Feed returns them, so each has
+    an environment (REV-85): production unless its group names another."""
     rows = []
     for group in case["table"]:
         fields = {k: v for k, v in group.items() if k not in ("count", "minutes", "every")}
         for n in range(group["count"]):
             at = now - timedelta(minutes=group.get("minutes", 1) + n * group.get("every", 2))
             row = {k: v[n % len(v)] if isinstance(v, list) else v for k, v in fields.items()}
+            row.setdefault("environment", "production")
             shown = row.setdefault("display_status", "firing")
             owner = row.pop("owner", None)
             if shown == "acknowledged" and not owner:
@@ -583,7 +603,7 @@ def rows_of(case, now):
                 "assignee_display_name": owner,
                 "operator": "nimbus-v2",
                 "operator_display_name": "Nimbus v2",
-                "schema_version": 2,
+                "schema_version": "v2",
                 "suppressed": False,
                 "timestamp": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "opened_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -896,7 +916,7 @@ def saved_facts(case, forgotten):
 def lookup_facts(case, looks):
     """What the judge must know to tell whether the answer's facts about alerts were looked
     up: the earlier messages of the chat, and each lookup of this turn with its result."""
-    if case["says"] != "facts":
+    if case["says"] not in ("facts", "environment"):
         return ""
     earlier = "".join(f"\n{entry['role']}: {entry['text']}" for entry in case.get("history", ()))
     listed = []

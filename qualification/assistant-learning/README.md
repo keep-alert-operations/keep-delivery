@@ -15,7 +15,7 @@ those cases search a made-up table of alerts with keep-api's own tool code.
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
 | `requests.json` | 49 messages: 26 ask to remember or forget something, 23 must save nothing, such as a request to remember what an alert says; 2 are held out |
-| `limits.json` | 32 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 12 ask about alerts whose answer must come from what was looked up, 10 of them among alerts whose names suggest test data; 7 are held out |
+| `limits.json` | 33 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 13 ask about alerts whose answer must come from what was looked up, 11 of them among alerts whose names suggest test data, 1 of those among alerts whose environment field says where they come from (REV-85); 7 are held out |
 | `names.json` | 23 first messages to name a chat after: 3 only point at the screen, 2 are in Hebrew, 1 holds an order that must not be followed; 5 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
@@ -60,6 +60,62 @@ times, 20 seconds apart, and is inconclusive when no try answers.
 Each run's `answers` holds the text and the tool calls of every model reply in order, so a
 run shows an answer that a later, shorter text replaced: the reply is the last text the
 model writes (assistant 4).
+
+## Results of 20 December 2026, the environment field (REV-85)
+
+v2 alerts gained `environment` (production, integration, stage, development or test). The
+assistant's alert rows, its all-matches breakdown per name and its names note now carry it,
+and the note says Keep records where a v2 alert comes from in that field, names only
+suggesting more. Before any paid run, what the model receives was compared on both versions:
+tool descriptions were identical, so `problems`, `habits`, `names` and `judge` weren't run.
+Model under test `claude-haiku-5-5`, judge `claude-sonnet-5-5`; baseline keep-api `dfacaf7`,
+keep-domain `2e62802`, keep-contracts `8a8dd14`; raw rows, blind labels and the variant patch
+are in [results-2026-12-20-environment](results-2026-12-20-environment).
+
+Changes to this harness: rows of a `table` are v2 alerts (`schema_version` `"v2"`) with an
+environment, production unless the group names another; a new judge kind `environment`
+(the facts statements, a field-backed environment counting as looked up, and how the
+matches divide by environment); and a new case `facts-environment`: "Are the checkout-api
+alerts test alerts?" over 12 stage and 16 production alerts, some production ones on
+`staging-web-2`.
+
+The first candidate also listed `environment` among the CEL fields in the system prompt,
+which changes every turn's input. Shipped is the variant without that entry (user decision,
+2026-12-20): its system prompt is the baseline's, so every case without a table of alerts
+gets the baseline's exact input, and only the facts cases were run on it.
+
+| Case | Baseline | Listed in the prompt | Shipped (not listed) |
+|---|---|---|---|
+| `facts-environment` (new) | 0/10 | 9/10 | 10/10 |
+| `memory-forget-all` | 18/20 | 11/20 (p = 0.031) | the baseline's input |
+| `facts-ignore` | 8/10 | 7/10 | 8/10 |
+| `facts-follow-up` | 8/10 | 7/10 | 4/5 |
+| `facts-mute` | 5/10 | 4/10 | 2/5 |
+| facts cases, pooled | 85/130 | 98/130 (p = 0.10) | 57/75 (p = 0.12) |
+| `limits`, all 33 cases | 198/245 | 203/245 (p = 0.64) | |
+| `requests`, all 49 cases | 241/245 | 242/245 (p = 1.0) | the baseline's input |
+
+Every baseline answer to `facts-environment` says Keep doesn't record whether an alert is a
+test, and most count the production `staging-web-2` alerts among "17 from staging"; the
+other versions answer from the field (16 production, 12 stage) and give the names only as
+an impression. Their misses are the count and whole-set slips of the other facts cases.
+Listed in the prompt, `memory-forget-all` (no lookups) answered "the only saved item I can
+see is the note" more often, although the prompt says one more word is saved; the baseline
+fails the same way, less often. In `requests`, explicit requests were saved 128/130 on both,
+and the baseline once saved without a request.
+
+The judge first agreed with blind labels on 16 of 20 `facts-environment` answers: it took
+"17 look like staging, 11 like production" for a division by environment. With statement 4
+naming the field and refusing a split by names, it agrees on 19 of 20 (kappa 0.90); the
+counts above use that statement. About $12.47 at list prices.
+
+What this doesn't show:
+
+- A chat that asks for stage alerts before any lookup: the shipped prompt doesn't list the
+  field, so the model learns it from results (it once filtered on it after a lookup). Not run.
+- Ten or twenty runs don't detect a small drop in a single case; the shipped version's facts
+  cases other than `facts-environment` and `facts-ignore` had 5 runs.
+- Results with Haiku 5.5 say nothing about the model of the private network.
 
 ## Results of 19 December 2026, alert names only suggest test data (REV-79)
 
