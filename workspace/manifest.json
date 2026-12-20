@@ -8,31 +8,31 @@
     },
     "keep-domain": {
       "url": "https://github.com/keep-alert-operations/keep-domain.git",
-      "revision": "a061e79bc9f954cca6cbfe86401b91039d06c7b3"
+      "revision": "4708c3c66daf564a96521f58ae6b467217756d4a"
     },
     "keep-migrations": {
       "url": "https://github.com/keep-alert-operations/keep-migrations.git",
-      "revision": "efcdf49f348fd845079f56497719b4d23bb5cb63"
+      "revision": "cb55f648789235827c536444f6e583f8299ccb50"
     },
     "keep-api": {
       "url": "https://github.com/keep-alert-operations/keep-api.git",
-      "revision": "042eb845dbddeebe98ed418c24b0ef2bbdb8c901"
+      "revision": "2bbc6b5127431fb107a61f84c1f222e0c7fc9627"
     },
     "keep-ingestion": {
       "url": "https://github.com/keep-alert-operations/keep-ingestion.git",
-      "revision": "fcf6c2a84905ad3382772866981b18fa735461c1"
+      "revision": "037b6ce43783f9aa19ed85be24e8efdb54a9a566"
     },
     "keep-processor": {
       "url": "https://github.com/keep-alert-operations/keep-processor.git",
-      "revision": "ab0cb51db34fb2cd9cd85ea8b6cbd5146ab1c046"
+      "revision": "4cd38ed02efce405285d61e5fb6c9c5c4fbc469c"
     },
     "keep-correlation": {
       "url": "https://github.com/keep-alert-operations/keep-correlation.git",
-      "revision": "2284542924c98a1df00909d511c059b0b6b621ae"
+      "revision": "65fc0264eed98833fe3f667307a0fdce7100eafd"
     },
     "keep-indexer": {
       "url": "https://github.com/keep-alert-operations/keep-indexer.git",
-      "revision": "4775d5f53037aa6c32c6dcf0bb61e00a60144add"
+      "revision": "d14879ab846e908508fcd9e6e8b4ec560ecb3270"
     },
     "keep-frontend": {
       "url": "https://github.com/keep-alert-operations/keep-frontend.git",
@@ -40,7 +40,7 @@
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
-      "revision": "e64d120c583ddb7e1647862207556b2b40429676"
+      "revision": "49bab0397f13e6b9a3771b7f1aa2d7decc74d6fe"
     },
     "keep-delivery": {
       "url": "https://github.com/keep-alert-operations/keep-delivery.git",

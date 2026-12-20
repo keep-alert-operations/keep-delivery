@@ -178,6 +178,8 @@ release.** Additional capability status:
 
 - Correlation and maintenance are always on (REV-39). Maintenance window
   deletion stays unavailable until protected recovery exists.
+- Presets and dashboards delete without recovery evidence (REV-87), so their
+  Delete works with the `recovery` gate closed.
 - Managed operators/native v2 are available with the optional
   [local Kong/Grafana setup](local-v2.md); company integration remains unqualified.
 - Protected retention/recovery require independent evidence and remaining
