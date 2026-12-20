@@ -1,5 +1,26 @@
 # Implementation status
 
+## 2026-12-20 Ctrl+F finds text in View alert (REV-28)
+
+Merged on 2026-12-20: design #76 `f23ff6a` and frontend #74 `26dc8fb`. This repository pins both
+merge commits. Not deployed. While the View alert dialog is open, Ctrl+F (Cmd+F) opens a find
+bar under its header in place of the browser's find. Matches are case-insensitive and literal,
+all highlighted, the current one in solid blue and scrolled into view; Enter and Shift+Enter
+step and wrap. The first Escape closes the bar and the second the dialog. Searching sends no
+request. The user's decision is recorded under REV-28 (no new REV number); no migration and no
+API change.
+
+- Executed on 2026-12-20 on the branch code:
+  - keep-frontend: the new browser test in `v1-fields.spec.ts` fails on the old code and passes
+    with the change, 3 runs of 3, with the two existing View alert tests; type check, formatting
+    and the CI check pass; mocked screenshots in light, dark and at 420px wide match the design;
+  - keep-design: `check_docs.py` and the CI check pass; `context.py check`, `check_context.py`
+    and `verify_documents.py` pass on a full workspace layout;
+  - smoke S1 to S4 passed on GitHub, run `30898e01`.
+- Not verified: Firefox and Safari, the bar on the live local stack with real alerts, and
+  anything on OpenShift. `v1-fields.spec.ts` "Global quick views … filter on v1 severities"
+  fails on the old code too: it predates REV-86 and is being fixed separately.
+
 ## 2026-12-20 Presets and dashboards delete without recovery evidence (REV-87)
 
 Open on 2026-12-20: design #75, migrations #25, domain #41, api #52 and the keep-domain pins
