@@ -3,7 +3,9 @@
 ## 2026-12-20 Deleting a preset removes the dashboard panels that use it (REV-88)
 
 Branch `feat/delete-preset-with-panels` in design, api, frontend and this repository; not
-merged or deployed. A preset that dashboard panels use could not be deleted (`409
+merged or deployed. This repository pins the branch heads: design `d12d6b6`, api `4bc037c`
+(pyproject and lock: that reference and the content hash only) and frontend `2072138`;
+merge commits keep them valid. A preset that dashboard panels use could not be deleted (`409
 preset_in_use`). Now the delete dialog lists each dashboard and its panels, and a delete
 that sends `If-References-Match` with the listed set's `reference_revision` removes exactly
 those panels and the preset in one transaction; each dashboard gets a new revision and an
