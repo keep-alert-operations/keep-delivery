@@ -181,6 +181,9 @@ def test_reference_pages_count_names_changed_set_and_fixed_expiry(reader, real_d
     assert first.status_code == 200, first.text
     assert first.json()["meta"]["total"] == "3"
     assert first.json()["data"][0]["dashboard_id"] == str(dashboard)
+    # REV-88: each row names its panel (custom title or null) and type for the delete dialog.
+    assert first.json()["data"][0]["panel_title"] is None
+    assert first.json()["data"][0]["panel_type"] == "count"
     token = first.json()["next_cursor"]
     # Changes to unrelated configuration should not invalidate this reference set.
     seed(real_db, reader)
