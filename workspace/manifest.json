@@ -36,11 +36,11 @@
     },
     "keep-frontend": {
       "url": "https://github.com/keep-alert-operations/keep-frontend.git",
-      "revision": "26dc8fb1c38fa5ddb556f917193c53d3021b1737"
+      "revision": "cd666d91d75cb49d582e17da8cabc386a32f49c7"
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
-      "revision": "f23ff6a3718673b302f8d95c347a1051b6910914"
+      "revision": "40fe1f96c923cf649394aef4b0b61b159a14fbbe"
     },
     "keep-delivery": {
       "url": "https://github.com/keep-alert-operations/keep-delivery.git",

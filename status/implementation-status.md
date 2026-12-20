@@ -1,5 +1,29 @@
 # Implementation status
 
+## 2026-12-20 View alert's find bar floats top right (REV-28)
+
+Merged on 2026-12-20: design #77 `40fe1f9` and frontend #76 `cd666d9`, which also holds
+frontend #75 `d125bab`. This repository pins both merge commits. Not deployed. The find bar
+from the entry below opened as a row under the dialog header and pushed the JSON down. By the
+user's decision it now floats as a popover in the top-right corner over the JSON, with its
+right edge in line with Close, so the JSON never moves. Frontend #75 updates the
+`v1-fields.spec.ts` Global quick-views test for REV-86; it changes no app code.
+
+- Executed on 2026-12-20 on the branch code:
+  - keep-frontend #76: the updated Ctrl+F browser test fails on the old code (the JSON's box
+    moves when the bar opens) and passes with the change. With the two other View alert tests
+    it passed 3 runs of 3. Type check, formatting and the CI check pass. Mocked screenshots in
+    light, dark and at 420px wide show the popover top right; smoke S1 to S4 passed on GitHub,
+    run `c04a616f`;
+  - keep-frontend #75: the updated quick-views test passed 3 runs of 3 and smoke passed on
+    GitHub, run `2ea6f5c4`;
+  - keep-design #77: `check_docs.py` and the CI check pass;
+  - after the merge, the updated Ctrl+F test passes against the local `next dev` on 3443
+    serving `cd666d9`.
+- Not verified: Firefox and Safari, the bar on the live local stack with real alerts, and
+  anything on OpenShift. At about 420px wide the open popover covers the start of the first
+  JSON lines.
+
 ## 2026-12-20 Ctrl+F finds text in View alert (REV-28)
 
 Merged on 2026-12-20: design #76 `f23ff6a` and frontend #74 `26dc8fb`. This repository pins both
