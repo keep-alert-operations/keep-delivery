@@ -4,12 +4,12 @@ version = "0.1.0"
 description = "Workspace setup, local dependencies, deployments, release inventory and system verification."
 requires-python = ">=3.13,<3.14"
 dependencies = [
-  "keep-api @ git+https://github.com/keep-alert-operations/keep-api.git@042eb845dbddeebe98ed418c24b0ef2bbdb8c901",
-  "keep-ingestion @ git+https://github.com/keep-alert-operations/keep-ingestion.git@fcf6c2a84905ad3382772866981b18fa735461c1",
-  "keep-processor @ git+https://github.com/keep-alert-operations/keep-processor.git@ab0cb51db34fb2cd9cd85ea8b6cbd5146ab1c046",
-  "keep-correlation @ git+https://github.com/keep-alert-operations/keep-correlation.git@2284542924c98a1df00909d511c059b0b6b621ae",
-  "keep-indexer @ git+https://github.com/keep-alert-operations/keep-indexer.git@4775d5f53037aa6c32c6dcf0bb61e00a60144add",
-  "keep-migrations @ git+https://github.com/keep-alert-operations/keep-migrations.git@efcdf49f348fd845079f56497719b4d23bb5cb63"
+  "keep-api @ git+https://github.com/keep-alert-operations/keep-api.git@2bbc6b5127431fb107a61f84c1f222e0c7fc9627",
+  "keep-ingestion @ git+https://github.com/keep-alert-operations/keep-ingestion.git@037b6ce43783f9aa19ed85be24e8efdb54a9a566",
+  "keep-processor @ git+https://github.com/keep-alert-operations/keep-processor.git@4cd38ed02efce405285d61e5fb6c9c5c4fbc469c",
+  "keep-correlation @ git+https://github.com/keep-alert-operations/keep-correlation.git@65fc0264eed98833fe3f667307a0fdce7100eafd",
+  "keep-indexer @ git+https://github.com/keep-alert-operations/keep-indexer.git@d14879ab846e908508fcd9e6e8b4ec560ecb3270",
+  "keep-migrations @ git+https://github.com/keep-alert-operations/keep-migrations.git@cb55f648789235827c536444f6e583f8299ccb50"
 ]
 
 [dependency-groups]

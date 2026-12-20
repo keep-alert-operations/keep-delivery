@@ -1,5 +1,32 @@
 # Implementation status
 
+## 2026-12-20 Presets and dashboards delete without recovery evidence (REV-87)
+
+Open on 2026-12-20: design #75, migrations #25, domain #41, api #52 and the keep-domain pins
+in ingestion #34, processor #33, correlation #32 and indexer #37. This repository pins their
+branch heads and accepts REV-87 in `qualification/verify_documents.py`. Not deployed. Preset
+and dashboard Delete always answered 503 `recovery_not_ready`, because it first wrote an
+intent to an independent recovery-evidence service that no environment has (DEL-05). A delete
+now commits in one PostgreSQL transaction and records a `configuration_delete_jobs` row in the
+new state `committed` (migration 0076). Protected jobs from before keep their gated path.
+Maintenance windows and correlation rules keep the gate. Accepted trade-off: a rollback
+restore brings back presets and dashboards deleted after the restore point.
+
+- Executed on 2026-12-20 on the branch code, against a throwaway PostgreSQL 18 cluster:
+  - keep-delivery: the 7 rewritten tests in `test_configuration_deletion.py` pass, and the
+    main one fails on the old code with `503 recovery_not_ready`; every module that imports
+    the deletion fixtures, plus configuration retention, command retention and correlation
+    deletion, passed with none skipped; `verify_documents.py`, `check_context.py`,
+    `check_contracts.py` and `context.py check` pass;
+  - keep-api unit tests 696 passed; keep-domain unit tests 1118 passed; keep-migrations full
+    suite 59 passed; keep-design `check_docs.py` passes;
+  - an independent verification run reproduced these and probed concurrent deletes,
+    duplicate commands and a delete racing a new dashboard reference;
+  - smoke S1 to S4 passed on GitHub, run `49a6a1ea`.
+- Not verified: Delete in the browser on the local stack (needs the merge, migration 0076
+  locally and a signed-in user), an API rollback with 0076 applied (read in the code only),
+  and anything on OpenShift.
+
 ## 2026-12-20 Several quick views at once (REV-86)
 
 Merged on 2026-12-20: design #74 `e64d120` and frontend #73 `2402af8`. This repository pins both
