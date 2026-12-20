@@ -1,5 +1,39 @@
 # Implementation status
 
+## 2026-12-20 Find bar floats top right, CEL editor closes brackets and quotes
+
+Merged on 2026-12-20: frontend #75 `d125bab`, frontend #76 `cd666d9` with design #77 `40fe1f9`,
+and frontend #77 `a6e0730`. This repository pins frontend `a6e0730` and design `40fe1f9`. Not
+deployed. No migration, no API change and no new REV number.
+
+- Frontend #75 (test only, REV-86): `v1-fields.spec.ts` "Global quick views … filter on v1
+  severities" now expects pressed quick views to combine with OR, so the failure recorded in the
+  REV-28 entry below is fixed.
+- Frontend #76 with design #77 (REV-28): View alert's find bar floats in the dialog's top-right
+  corner over the JSON instead of opening as a row under the header, so opening it never moves
+  the JSON. The design register's REV-28 row and the verification plan say so.
+- Frontend #77 (user request, no design entry): in every CEL editor (alert filter bar, presets,
+  maintenance, correlation conditions), typing `(`, `[`, `{`, `"` or `'` adds its closer with
+  the caret between them; a closer that is already next is stepped over, Backspace inside an
+  empty pair removes both, and one Ctrl+Z removes a pair. Nothing pairs inside a string, in
+  front of a word, or for a quote after a word.
+
+- Executed on 2026-12-20 on the branch code:
+  - frontend #75: the case passes 3 runs of 3 (mocked, Chrome); smoke S1 to S4 passed, run
+    `2ea6f5c4`;
+  - frontend #76: the updated Ctrl+F case fails on the old code and the three View alert cases
+    pass 3 runs of 3; type check, formatting and the CI check pass; smoke passed, run `c04a616f`;
+  - design #77: `check_docs.py` and the CI check pass;
+  - frontend #77: the new `cel-editor.spec.ts` case fails on the old code, and all 8 cases in
+    that file pass with the change (mocked, Chrome); type check, formatting and the CI check
+    pass; smoke passed, run `0cb16212`;
+  - this pin: `context.py check`, `check_context.py`, `verify_documents.py` and design's
+    `check_docs.py` on a full workspace layout at the pinned revisions, and smoke S1 to S4 on
+    GitHub with this branch's content.
+- Not verified: Firefox and Safari, the live local stack with real alerts, non-US keyboard
+  layouts typed by hand, and anything on OpenShift. At about 420px wide the floating find bar
+  covers the start of the first JSON lines while it is open.
+
 ## 2026-12-20 Ctrl+F finds text in View alert (REV-28)
 
 Merged on 2026-12-20: design #76 `f23ff6a` and frontend #74 `26dc8fb`. This repository pins both
