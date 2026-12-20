@@ -1,5 +1,27 @@
 # Implementation status
 
+## 2026-12-20 Several quick views at once (REV-86)
+
+Merged on 2026-12-20: design #74 `e64d120` and frontend #73 `2402af8`. This repository pins both
+merge commits and accepts REV-86 in `qualification/verify_documents.py`. Not deployed. On the
+Feed, saved-preset results and the preset editor preview, several quick views can be on at
+once: views of one group (severities, statuses) join with OR, and groups (severity, status,
+Assigned to me) join with AND onto the applied CEL. Pressing a view that is on turns only it
+off, All clears the rest, and each view still counts on its own. No migration and no API
+change.
+
+- Executed on 2026-12-20 on the branch code:
+  - keep-frontend: the two new browser tests in `quick-views.spec.ts` fail on the old code and
+    pass with the change (the file passes, 5 tests); the `ui-cleanup`, `v1-fields`,
+    `workspace`, `grouping` and `preset-settings-tabs` specs passed 56 of 57, and the one
+    failure didn't repeat when `workspace.spec.ts` was rerun alone (30 of 30); type check,
+    formatting and the CI check pass;
+  - keep-design: `check_docs.py` and the CI check pass;
+  - smoke S1 to S4 passed on GitHub, run `b4d8f17b`.
+- Not verified: the full mocked browser suite on the change (a run stalled under memory
+  pressure and was stopped; on the old code it had three failures unrelated to this change),
+  the bar on the live local stack with real alerts, and anything on OpenShift.
+
 ## 2026-12-19 View alert shows only the alert's version's fields (REV-28)
 
 Merged on 2026-12-19: design #72 `ac97e13` and frontend #71 `7e3141c`. This repository pins both
