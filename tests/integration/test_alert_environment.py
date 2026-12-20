@@ -1,6 +1,7 @@
 # ruff: noqa: F811, F401
-"""REV-85 environment on v2 alerts: identity, detail, Feed search, maintenance and correlation."""
+"""REV-85 environment on v2 alerts: identity, Grafana, detail, Feed, maintenance, correlation."""
 
+import json
 import os
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from keep.ingestion.native import identity
 from keep.search.projection import index_mapping
 from keep.worker import projection_turn
 
+from test_alert_name import Source
 from test_alert_name_rules import created, named_receipt, operator, v2, window
 from test_correlation_configuration import definition, rules  # noqa: F401
 from test_kafka_maintenance_inline import consume, incidents, receive, setup
@@ -62,6 +64,54 @@ def test_a_stage_alert_is_another_alert_and_production_keeps_its_key(setup, real
     assert rows["stage"]["key_field"] != rows["production"]["key_field"]
     assert shown(client, tenant, production)["environment"] == "production"
     assert shown(client, tenant, stage)["environment"] == "stage"
+
+
+def test_grafana_reads_the_environment_label_and_refuses_only_bad_members(real_db, tenant):
+    """Requirements: REV-85; operator operations 18; alert operations 3 and 5 (A4)."""
+    source = Source(real_db, tenant)
+    application = "test-" + uuid4().hex
+
+    def member(environment):
+        labels = {
+            "Keep - Payments": "true",
+            "alertname": "High CPU",
+            "application": application,
+            "component": "cpu",
+            "severity": "critical",
+            "site": "lab",
+        }
+        if environment is not None:
+            labels["environment"] = environment
+        return {
+            "status": "firing",
+            "startsAt": "2026-12-20T12:00:00Z",
+            "labels": labels,
+            "annotations": {
+                "message": "CPU above 90%",
+                "impact": "Slow checkout",
+                "runbook_url": "https://example.invalid/runbook",
+            },
+        }
+
+    members = [member(None), member("stage"), member("prod"), member("")]
+    raw = json.dumps(
+        {"version": "1", "status": "firing", "truncatedAlerts": 0, "alerts": members}
+    ).encode()
+    status, body, records = source.admit(raw, grafana=True)
+    assert status == 207, body
+    results = body["results"]
+    assert [item["disposition"] for item in results] == [
+        "accepted",
+        "accepted",
+        "rejected",
+        "rejected",
+    ]
+    for refused in results[2:]:
+        assert refused["error"]["code"] == "invalid_enum"
+        assert refused["error"]["fields"] == [{"path": "labels.environment"}]
+    production, stage = (source.row(source.apply_record(record)) for record in records)
+    assert production["environment"] is None and stage["environment"] == "stage"
+    assert production["key_field"] != stage["key_field"]
 
 
 def test_a_stage_maintenance_window_suppresses_only_stage_alerts(setup, real_db):
