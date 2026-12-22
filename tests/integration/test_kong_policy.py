@@ -114,8 +114,8 @@ def test_actual_kong_untrusted_clock_fences_allow_but_preserves_denial():
     name = "clock-test-" + operator
     key = "vena_" + secrets.token_urlsafe(32)
     health_path = (
-        Path(__file__).resolve().parents[2]
-        / "deploy/kong/keep-policy"
+        Path(__file__).resolve().parents[3]
+        / "keep-ingestion/kong/keep-policy"  # the folder the local Kong mounts
         / (".clock-test-" + operator + ".json")
     )
     container_path = "/usr/local/share/lua/5.1/kong/plugins/keep-policy/" + health_path.name
@@ -199,9 +199,11 @@ def test_actual_kong_untrusted_clock_fences_allow_but_preserves_denial():
                     encoding="utf-8",
                 )
 
-            evidence()
-            assert auth().status_code == 200
-            for kwargs in ({"age": 62}, {"age": -3}, {"offset": 1.1}, {"synchronized": False}):
+            # Kubernetes can refresh the mounted file later than 60 seconds (REV-89).
+            for age in (0, 100):
+                evidence(age=age)
+                assert auth().status_code == 200
+            for kwargs in ({"age": 122}, {"age": -3}, {"offset": 1.1}, {"synchronized": False}):
                 evidence(**kwargs)
                 assert auth().status_code == 503
             document["credentials"] = {}

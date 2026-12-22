@@ -17,7 +17,7 @@ capability gates, or authorize production deployment. Consult
 
 ## Prerequisites and configuration
 
-Install Python 3.13, `Poetry 2.3.1`, Node.js 22.17 or newer, npm, and PowerShell 7 through approved
+Install Python 3.13, Poetry 2.3 (2.3.1 or newer), Node.js 22.17 or newer, npm, and PowerShell 7 through approved
 development tooling. The scripts use the committed `poetry.lock` and
 `../keep-frontend/package-lock.json`. They do not install or administer shared PostgreSQL,
 Kafka, Elasticsearch, Redis, LDAP, ADAPI, Kong or Grafana services.
@@ -35,7 +35,7 @@ terminal transcripts. Scripts report missing variable names without echoing valu
 | `KEEP_DEPLOYMENT_EPOCH` | Supplied deployment/recovery epoch; do not casually change it on restart. |
 | `KEEP_PUBLIC_ORIGIN` | Exact browser HTTPS origin. Local example: `https://localhost:3443`, without trailing slash. |
 | `KEEP_CAPACITY_PROFILE` | Absolute path to the reviewed application capacity profile. |
-| `KEEP_BACKEND_URL` | Trusted API origin for the Next.js development proxy; local example: `http://127.0.0.1:8000`. Never include credentials. |
+| `KEEP_BACKEND_URL` | Trusted API origin that the frontend forwards `/api` and `/auth` to; local example: `http://127.0.0.1:8000`. Never include credentials: responses show this address. |
 | `KEEP_DEV_TLS_CERTIFICATE`, `KEEP_DEV_TLS_KEY` | Local HTTPS certificate and private-key paths for the frontend development server. The certificate must cover the selected local hostname and be trusted by the browser. |
 
 `KEEP_ENVIRONMENT=development` and the absolute path to
@@ -49,7 +49,8 @@ page look successful.
 For real human sign-in (REV-73), supply the LDAP bind settings `KEEP_LDAP_HOST`,
 `KEEP_LDAP_PORT`, `KEEP_LDAP_USE_TLS`, optional `KEEP_LDAP_CA_FILE` and
 `KEEP_LDAP_BIND_FORMAT` (for example `{username}@corp.example`); the ADAPI binding
-`KEEP_ADAPI_URL` and the secret `KEEP_ADAPI_CLIENT_ID`; and the super-admin group's
+`KEEP_ADAPI_URL`, the secret `KEEP_ADAPI_CLIENT_ID` and, when ADAPI's certificate comes
+from a private CA, `KEEP_ADAPI_CA_FILE` (REV-89); and the super-admin group's
 samAccountName in `KEEP_SUPERADMIN_GROUP`. `KEEP_ADAPI_LOOKUP_BATCH` and
 `KEEP_ADAPI_SEARCH_CACHE_TTL_SECONDS` have defaults (50 and 7200). The settings are
 defined in [identity configuration 3 and 6](https://github.com/keep-alert-operations/keep-design/blob/main/specs/spec-identity-configuration.md#3-username-and-password-authentication).
@@ -191,7 +192,7 @@ each variable only to isolated local services:
 | `KEEP_TEST_DATABASE_URL` | Required. The caller-owned migrated database shared by session-scoped cases. |
 | `KEEP_IDENTITY_TEST_ADMIN_URL` | A role with CREATE DATABASE on an isolated cluster. Search, pipeline, correlation, visibility, cutover and identity-session cases (unit and integration) create and drop their own `keep_pipeline_test_*` database per test. |
 | `KEEP_MAINTENANCE_TEST_ADMIN_URL` | The same privilege, for module-scoped `keep_maintenance_test_*` databases (maintenance, restore fencing, alert detail). Falls back to `KEEP_IDENTITY_TEST_ADMIN_URL`. |
-| `KEEP_TEST_ELASTICSEARCH_URL` | An isolated unauthenticated Elasticsearch 9.0, for example `http://127.0.0.1:59201`. Cases create and delete their own uniquely prefixed indices. |
+| `KEEP_TEST_ELASTICSEARCH_URL` | An isolated unauthenticated Elasticsearch 8 or 9, for example `http://127.0.0.1:59201`. Cases create and delete their own uniquely prefixed indices. |
 | `KEEP_TEST_KAFKA_BOOTSTRAP` | An isolated Kafka 4.0 configured like the [local Compose definition](../../deploy/local/compose.yaml), including its INTERNAL listener and `kafka` hostname. Cases use unique topic and group names. |
 | `KEEP_TEST_LOCAL_KONG=1` | The Kong policy cases, against the configured [local v2](../local-v2.md) Kong. |
 
@@ -692,18 +693,22 @@ action. Neither old passing evidence nor a documented procedure verifies new cod
 ## Frontend image and OpenShift artifact
 
 The [frontend Dockerfile](https://github.com/keep-alert-operations/keep-frontend/blob/main/Dockerfile) builds standalone Next.js output.
-Supply `KEEP_BACKEND_URL` as a **build argument** containing the trusted internal
-API origin. Next.js resolves its rewrites during the build; changing a runtime
-environment variable does not rewrite an already-built image's API routing.
+The image contains no API address. The container reads `KEEP_BACKEND_URL`, the trusted
+internal API origin, on every request (REV-89), so one image serves every environment.
 
 ```powershell
 # From keep-frontend; supply private dependency access as described in workspace setup.
-docker build --secret id=github_token,env=KEEP_REPOSITORIES_TOKEN --build-arg KEEP_BACKEND_URL='<supplied trusted internal API origin>' --tag '<local image name>' .
+docker build --secret id=github_token,env=KEEP_REPOSITORIES_TOKEN --tag '<local image name>' .
 ```
 
 This is a local build command, not a publish or deployment instruction. The Node
-image tag is a development selection. Release CI must verify the complete image,
-record its immutable digest/SBOM/scan results, and bind it to the intended API origin.
+image tag is a development selection. Release CI must verify the complete image and
+record its immutable digest/SBOM/scan results.
+
+A missing `KEEP_BACKEND_URL` makes `/api` and `/auth` answer 404; an address that isn't
+plain HTTP(S), or that contains credentials, makes them answer 500 with a log line.
+Next.js puts the forwarded address in the `x-middleware-rewrite` response header, so
+browsers can see the internal API address (accepted in REV-89).
 If the approved gateway routes `/api` and `/auth` directly, review that routing
 contract explicitly; do not silently rely on an unconfigured Next.js proxy.
 
@@ -711,8 +716,8 @@ The [frontend OpenShift template](../../deploy/openshift/frontend.template.yaml)
 contains only a Deployment and ClusterIP Service. Every image, replica and resource
 input is required; no company allocation is invented. `FRONTEND_IMAGE_REPOSITORY`
 plus `FRONTEND_IMAGE_DIGEST` must resolve to an approved `repository@sha256:<64 hex>`
-image. `API_INTERNAL_URL` must exactly match its `KEEP_BACKEND_URL` build argument;
-the template uses that exact variable name and records the binding annotation.
+image. `API_INTERNAL_URL` becomes the container's `KEEP_BACKEND_URL`; changing it needs
+a restart, not a new image.
 
 Supply qualified replica count, CPU/memory/ephemeral-storage requests and limits,
 and bounded temporary/cache volume sizes through a reviewed parameter file. Local

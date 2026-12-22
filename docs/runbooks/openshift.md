@@ -259,7 +259,8 @@ The team that operates the cluster deploys it and owns its alerts.
   `CONFIG_SECRET` is the dedicated identity database login's environment:
   `KEEP_DATABASE_URL`, `KEEP_DEPLOYMENT_EPOCH`, the wrapping key, `KEEP_ADAPI_URL`,
   the secret `KEEP_ADAPI_CLIENT_ID` and `KEEP_SUPERADMIN_GROUP`. `BINDING_SECRET`
-  mounts any company CA at `/etc/keep`. `SCHEDULE` (default `0 2 * * *`) is read in
+  mounts any company CA at `/etc/keep`; when ADAPI's certificate needs it, name the
+  file in `KEEP_ADAPI_CA_FILE` (REV-89). `SCHEDULE` (default `0 2 * * *`) is read in
   the cluster controller's time zone. Keep `RUN_BUDGET_SECONDS` (1,800) at least 60
   seconds below `ACTIVE_DEADLINE_SECONDS` (2,100). `STARTING_DEADLINE_SECONDS`
   (3,600) skips a run that cannot start within an hour.

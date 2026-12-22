@@ -32,7 +32,7 @@ Start onboarding with the [interactive developer guide](docs/developer-guide/ind
 It covers architecture, source processing and replay, domain behavior, local setup,
 tests, security and operations, with explorable scenarios and knowledge checks.
 
-Use Python 3.13, Poetry 2.3.1 and the committed `poetry.lock`. Configure Git authentication for the
+Use Python 3.13, Poetry 2.3 (2.3.1 or newer) and the committed `poetry.lock`. Configure Git authentication for the
 private organization repositories before resolving internal dependencies.
 
 ```powershell

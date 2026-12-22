@@ -321,7 +321,7 @@ unlimited, and those features no longer need `qualified` to run.
 | Identity tooling | Dedicated identity login granted normal worker publication privileges, wrapping key/keyring, epoch, development environment and the generated `publisher-identity.env` |
 | OpenLDAP | The supplied image's settings in `keep-openldap-env` and the `keep-openldap-seed` LDIF; no Keep credentials |
 | Mock ADAPI | `KEEP_ADAPI_CLIENT_ID` from `adapi-mock.env`; code and data from ConfigMaps |
-| Frontend | Template port/host; no DB, Kafka, Redis, LDAP or ADAPI credential |
+| Frontend | Template port/host and `KEEP_BACKEND_URL` (from `API_INTERNAL_URL`), read at run time; no DB, Kafka, Redis, LDAP or ADAPI credential |
 
 For example, prepare private `processor.env` with these fields, replacing every
 placeholder. The password must be URI encoded, while the mounted CA path is a
@@ -377,7 +377,9 @@ maintenance profile. Preserve gates and record unavailable features in results.
 Kafka environment: `KEEP_KAFKA_BOOTSTRAP`,
 `KEEP_KAFKA_SECURITY_PROTOCOL=SSL` or `SASL_SSL`,
 `KEEP_KAFKA_CA_FILE=/etc/keep/kafka-ca.crt`, and the supplied client cert/key
-pair or SASL mechanism/username/password. Do not disable TLS verification.
+pair or SASL mechanism/username/password. Kafka certificate checks can't be turned
+off. A broker without a TLS listener takes `SASL_PLAINTEXT` with the SASL fields and
+no certificate settings (REV-89); it encrypts nothing.
 Processor ACLs must allow transactional publication and offset commits; changed
 consumers use `read_committed`. The provider must permit the exact transaction
 IDs and groups used by the checked source. Do not casually increase partition
@@ -385,7 +387,10 @@ counts after initialization: partition stability is part of ordering.
 
 ES environment: `KEEP_ELASTICSEARCH_URL`, a unique
 `KEEP_ELASTICSEARCH_INDEX`, `KEEP_ELASTICSEARCH_CA_FILE`, plus
-`KEEP_ELASTICSEARCH_API_KEY` or the certificate/key pair. Use the same index
+`KEEP_ELASTICSEARCH_API_KEY`, `KEEP_ELASTICSEARCH_USERNAME` with
+`KEEP_ELASTICSEARCH_PASSWORD`, or the certificate/key pair. See
+[authenticated service bindings](private-qualification.md#authenticated-service-bindings-and-worker-roles)
+for a cluster whose certificate can't be verified. Use the same index
 binding in API and indexer. Follow [cluster initialization](cluster-initialization.md)
 to prepare the explicit `RebuildBinding` and run `36-search-bootstrap.json` with
 writers stopped. It performs live capability checks and applies the checked
@@ -413,7 +418,7 @@ string `true`. Never route by a user-supplied tenant header.
 Clock templates mount `health.json` and `pg-health.json` from
 `keep-clock-health` at `/run/keep-clock`. Evidence includes actual synchronized
 status, measured offset and `measured_at`; the runtime rejects stale evidence
-over 60 seconds and offsets over one second. Arrange a real provider that measures
+over 120 seconds and offsets over one second. Arrange a real provider that measures
 every eligible workload node and PostgreSQL. A single node's reading cannot
 represent other nodes. Account for ConfigMap propagation delay, or adapt mounts
 to node-local continuously refreshed evidence. **Do not periodically write the

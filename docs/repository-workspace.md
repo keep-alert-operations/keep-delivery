@@ -11,7 +11,7 @@ python scripts/workspace.py install --editable
 python scripts/workspace.py inventory --output .local/workspace-inventory.json
 ```
 
-On Linux/macOS use `.venv/bin/python`. Install Python 3.13, Poetry 2.3.1, Node.js
+On Linux/macOS use `.venv/bin/python`. Install Python 3.13, Poetry 2.3 (2.3.1 or newer), Node.js
 22.17 or newer, npm and Git first. The repositories are public; authenticate Git and
 `gh` with your approved credential helper to push branches and to run smoke on
 GitHub, which needs write access. Open the **parent directory**
@@ -145,7 +145,7 @@ sibling source files have been edited. Frontend always uses its committed npm lo
 
 Committed `poetry.toml` files keep environments in `.venv` and use the system Git
 client, so existing Git credential helpers and scoped mirror rewrites still apply.
-Install Poetry 2.3.1 as a separate tool; the application environments keep pip
+Install Poetry 2.3 (2.3.1 or newer) as a separate tool; the application environments keep pip
 available for the explicit `--no-deps --editable` development overrides. The helper
 first validates the lock with `poetry check --lock`, then runs `poetry sync --all-extras`.
 Sync restores the release pins and removes editable overrides; rerun
@@ -164,7 +164,7 @@ Use delivery's `.venv` Python directly after overrides for coordinated checks an
 service launchers. `poetry run` selects an environment without synchronizing it,
 but a later `poetry sync` or `poetry install` can replace the local sources.
 
-Delivery's development group also includes pinned Poetry 2.3.1 for the native
+Delivery's development group also includes pinned Poetry 2.3.2 for the native
 lock metadata API used by the private build helper and its regression tests.
 This does not replace the separate Poetry bootstrap tool, and runtime images
 install only their main dependencies.
@@ -226,8 +226,8 @@ docker build --secret id=github_token,env=KEEP_REPOSITORIES_TOKEN -t keep-api:lo
 ```
 
 The token needs read access to the selected repositories; it is not written
-into image layers or dependency URLs. Do not commit it. Frontend builds also require
-the trusted `KEEP_BACKEND_URL` build argument. Record immutable resulting image
+into image layers or dependency URLs. Do not commit it. Frontend images contain no API
+address; the container reads `KEEP_BACKEND_URL` at run time. Record immutable resulting image
 digests, SBOM and scan evidence before a release; development base-image tags are
 not a company runtime qualification.
 

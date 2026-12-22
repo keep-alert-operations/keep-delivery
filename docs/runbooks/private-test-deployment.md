@@ -44,7 +44,7 @@ a committed release. Preserve the archive/manifest hashes with test results.
 
 ## 2. Obtain the private inputs
 
-Install the cluster-compatible `oc`, Python 3.13, Poetry 2.3.1, a BuildKit-enabled
+Install the cluster-compatible `oc`, Python 3.13, Poetry 2.3 (2.3.1 or newer), a BuildKit-enabled
 container builder and Git on the administration/build host using internal sources.
 Build for the Linux architecture of the cluster nodes. The renderer itself uses
 Python's standard library and does not need a dependency installation.
@@ -146,9 +146,9 @@ staged project metadata hash using the pinned Poetry API, then executes
 a source build backend during this step. Source/release locks are untouched.
 
 Run `relock` with delivery's `.venv/bin/python` after its locked development setup;
-that environment includes Poetry 2.3.1 and its tool libraries. Alternatively use
-the interpreter that owns the standalone Poetry tool. The helper rejects other
-Poetry versions before making changes. `stage` and the deployment renderer need
+that environment includes Poetry 2.3.2 and its tool libraries. Alternatively use
+the interpreter that owns the standalone Poetry tool. The helper accepts Poetry 2.3
+from 2.3.1 and rejects other versions before making changes. `stage` and the deployment renderer need
 only the standard library.
 The mirror must serve the original artifact bytes and keep all metadata/downloads
 inside the private network; verify this through the actual build egress. Poetry
@@ -216,7 +216,6 @@ done
 docker build \
   --build-arg "BUILDKIT_SYNTAX=$SYNTAX" \
   --build-arg "NODE_BASE_IMAGE=$NODE_BASE" \
-  --build-arg KEEP_BACKEND_URL=http://keep-product-api:8000 \
   --secret "id=apt_sources,src=$PRIVATE/debian.sources" \
   --secret "id=build_ca,src=$PRIVATE/build-ca.pem" \
   --secret "id=build_environment,src=$PRIVATE/build.env" \
@@ -269,8 +268,8 @@ The mounted ConfigMap `keep-clock-health` contains two files:
 
 Each JSON report contains `synchronized` (boolean), `offset_seconds` (numeric),
 and `measured_at` (UTC RFC3339 timestamp). The runtime requires true synchronization,
-absolute offset at most one second and measurement age at most 60 seconds
-(and no more than one second into the future). Refresh faster than that deadline,
+absolute offset at most one second and measurement age at most 120 seconds
+(REV-89; and no more than one second into the future). Refresh faster than that deadline,
 including ConfigMap mount propagation time; ordinary ConfigMap updates may reach
 pods too slowly, so validate the chosen delivery method before pipeline startup.
 Reports must cover every node on which the bound workloads can run. A shared
