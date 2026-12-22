@@ -62,6 +62,8 @@ network in the clear. Use it only where the broker offers no TLS listener. Other
 mechanisms need a reviewed adapter extension. `PLAINTEXT` without sign-in is limited
 to isolated development.
 Application idempotence, acknowledgement and offset settings remain fixed.
+On slow nodes, raise the CEL compile limit with `KEEP_CEL_COMPILE_TIMEOUT_SECONDS`
+(default 1 second on Linux, at most 10) on the API, processor, correlation and indexer.
 See the [official Kafka Python client configuration](https://docs.confluent.io/kafka-clients/python/2.15/overview.html).
 
 `KEEP_RECOVERY_BINDING` names the mounted JSON `EvidenceBinding` and

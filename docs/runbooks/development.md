@@ -36,6 +36,7 @@ terminal transcripts. Scripts report missing variable names without echoing valu
 | `KEEP_PUBLIC_ORIGIN` | Exact browser HTTPS origin. Local example: `https://localhost:3443`, without trailing slash. |
 | `KEEP_CAPACITY_PROFILE` | Absolute path to the reviewed application capacity profile. |
 | `KEEP_BACKEND_URL` | Trusted API origin that the frontend forwards `/api` and `/auth` to; local example: `http://127.0.0.1:8000`. Never include credentials: responses show this address. |
+| `KEEP_CEL_COMPILE_TIMEOUT_SECONDS` | Optional. How long compiling one CEL expression may take, from 0.5 to 10 seconds; the default is 1 on Linux and 3 on Windows (REV-89). Any other value stops the API, processor, correlation and indexer at startup. |
 | `KEEP_DEV_TLS_CERTIFICATE`, `KEEP_DEV_TLS_KEY` | Local HTTPS certificate and private-key paths for the frontend development server. The certificate must cover the selected local hostname and be trusted by the browser. |
 
 `KEEP_ENVIRONMENT=development` and the absolute path to
