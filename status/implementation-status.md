@@ -1,5 +1,52 @@
 # Implementation status
 
+## 2026-12-22 Running on the company's infrastructure (REV-89)
+
+Not merged and not deployed. This repository pins the branch heads: design `349e21e`,
+contracts `10486b8`, migrations `4e93bbd`, domain `91bc0bf`, api `5976d44`, ingestion
+`4ab9dc2`, processor `cb428b9`, correlation `1826023`, indexer `09ac4f7` and frontend
+`3d0764d`. Domain and the frontend keep contracts `574f5fc`, because only build tooling
+changed there. No migration.
+
+Kafka accepts `SASL_PLAINTEXT`. Elasticsearch accepts a user name and password, can run
+without certificate checks and uses the Python 8.x client. ADAPI accepts a company CA file.
+Clock evidence is trusted for 120 seconds, in the services and in Kong. The CEL compile
+limit is a setting. The frontend reads the API address when it starts. A refused setting no
+longer prints the values of the others. The locks move confluent-kafka to 2.15.0,
+elasticsearch to 8.19.3, elastic-transport to 8.19.1, hypothesis to 6.168.3, ruff to 0.15.14
+and next to 16.3.5; builds and CI install Poetry 2.3.2.
+
+- Executed on 2026-12-22 on the branch code:
+  - Throwaway Elasticsearch 8.12.0, 8.15.0 and 9.0.0 with client 8.19.3: indexer
+    compatibility 1, delivery search and rebuild 12 and first activation 21 passed on each;
+    domain compatibility 4 passed and 2 failed (below). On 8.12.0 activation took two runs:
+    one CEL compile timed out while the computer slept, and one role race came from the test
+    script. Before the change, the 9.x client is refused by 8.15.0
+    (`media_type_header_exception`). TLS on all three: a password with the CA answers, a wrong
+    one gets 401, no CA is refused, and checks off answers with a warning.
+  - Throwaway Kafka 4.0.0: `PLAIN` and `SCRAM-SHA-512` over `SASL_PLAINTEXT` list topics and
+    send in a transaction; a wrong password is refused.
+  - Throwaway Kong 3.9.1: evidence 100 seconds old passes and 122 seconds old answers 503;
+    the old plugin answers 503 at 100. `test_kong_policy.py` wrote its evidence to a folder
+    that no longer exists; its path is corrected.
+  - Frontend, one standalone build started with several addresses against stub backends:
+    path, query, cookies, status, a 5 MB body, SSE and a 65-second response pass through; no
+    address answers 404; six unusable addresses answer 500 and are not logged. Mocked browser
+    suite, before the last address fix: 458 passed, 16 skipped, 1 failed (below).
+  - Unit tests: domain 1,142, api 698, ingestion 118, contracts 101, indexer 96, processor
+    55, correlation 8 and migrations 5 passed. Delivery, before the last documentation edits:
+    597 passed and one failed under load (`test_local_assistant_model.py`, which passes
+    alone); its two database-backed files: 20 passed, 1 failed (below).
+  - Smoke S1–S4 on GitHub passed on these pins, with the 8.x client: run `22b66380`.
+- These tests fail the same way on main and are unchanged: domain
+  `test_real_name_breakdown_counts_each_names_own_alerts` and
+  `test_exact_ordered_groups_and_continuations` (they don't expect fields added later),
+  `test_identity_sessions.py::test_new_sign_in_revokes_the_browser_session_it_replaces` (it
+  sends both cookies; Keep refuses the replaced session) and the frontend's
+  `alert-environment.spec.ts` preset column case (it waits for a checkbox that leaves the list).
+- Not verified: the company's Elasticsearch, Kafka, ADAPI and package mirror, image builds,
+  and anything on OpenShift.
+
 ## 2026-12-20 Deleting a preset removes the dashboard panels that use it (REV-88)
 
 Merged on 2026-12-20: design #78 `50ae737`, api #53 `25090be`, frontend #78 `8738ee1` and this
