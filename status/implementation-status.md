@@ -2,11 +2,14 @@
 
 ## 2026-12-22 Running on the company's infrastructure (REV-89)
 
-Not merged and not deployed. This repository pins the branch heads: design `349e21e`,
-contracts `10486b8`, migrations `4e93bbd`, domain `91bc0bf`, api `5976d44`, ingestion
-`4ab9dc2`, processor `cb428b9`, correlation `1826023`, indexer `09ac4f7` and frontend
-`3d0764d`. Domain and the frontend keep contracts `574f5fc`, because only build tooling
-changed there. No migration.
+Merged on 2026-12-23: design #79 `f9c36e2`, contracts #30 `ab90606`, migrations #26
+`d5d95d5`, frontend #80 `2a7f966`, domain #42 `92b5022`, api #54 `20d50eb`, ingestion #35
+`2b14539`, processor #34 `117b566`, correlation #33 `28689a8`, indexer #38 `959a9aa` and
+this repository's #123; not deployed. This repository pins the branch heads, which the merge
+commits keep valid: design `349e21e`, contracts `10486b8`, migrations `4e93bbd`, domain
+`91bc0bf`, api `5976d44`, ingestion `4ab9dc2`, processor `cb428b9`, correlation `1826023`,
+indexer `09ac4f7` and frontend `3d0764d`. Domain and the frontend keep contracts `574f5fc`,
+because only build tooling changed there. No migration.
 
 Kafka accepts `SASL_PLAINTEXT`. Elasticsearch accepts a user name and password, can run
 without certificate checks and uses the Python 8.x client. ADAPI accepts a company CA file.
