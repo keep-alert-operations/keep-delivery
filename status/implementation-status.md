@@ -3,11 +3,11 @@
 ## 2026-12-23 Link an alert to a new incident (REV-90)
 
 Merged on 2026-12-23: design #80 `f303d57`, contracts #31 `2101d2d`, api #55 `bd52c60`,
-frontend #81 `84b343f` and this repository's #124; not deployed. This repository pins the
-branch heads, which the merge commits keep valid: design `3155846`, contracts `d343e0c`,
-api `62fc47d` (pyproject and lock: that reference and the content hash only) and frontend
-`e7b9b6d`. Domain keeps contracts `574f5fc`, because only the HTTP schemas changed. No
-migration.
+frontend #81 `84b343f` and this repository's #124; not deployed. This repository pins design
+`3155846`, contracts `d343e0c` and api `62fc47d`, the branch heads, which the merge commits
+keep valid (pyproject and lock: the api reference and the content hash only), and frontend
+`250c903`, which adds frontend #82 below. Domain keeps contracts `574f5fc`, because only the
+HTTP schemas changed. No migration.
 
 Link to incident also offers New incident: a title that starts as the alert's name, an
 optional description and a severity. An alert that no active incident owns is created and
@@ -36,8 +36,16 @@ transaction. After a 409 the typed values stay and the dialog shows the current 
   from the row's chip, then create and move from the same row (201). The Feed showed each new
   incident within seconds, the first incident kept 0 alerts, both incidents' and the alert's
   histories agree, and the API logged no warning or 5xx.
+- Frontend #82 `250c903`, found during that check and older than this change: an alert's
+  history read "Added to incident an incident." for every link. It now reads "Added to an
+  incident.", or "Added to an incident by a correlation rule." History entries don't say which
+  incident it was, so the code meant to show its title never ran and is removed. No REV number.
+  Executed on 2026-12-23 on the branch code: the text on two real alerts, the rule text with
+  one response relabelled in the browser, type check, formatting and the CI check; smoke S1–S4
+  on GitHub passed, run `d820b389`.
 - Not verified: a resolve that wins the race against the move; correlation acting on the same
-  alert at the same time; a commit whose response is lost; the full browser suite.
+  alert at the same time; a commit whose response is lost; the full browser suite; the #82 text
+  on an alert that a correlation rule really linked.
 
 ## 2026-12-22 Running on the company's infrastructure (REV-89)
 
