@@ -31,9 +31,13 @@ transaction. After a 409 the typed values stay and the dialog shows the current 
   - `verify_documents.py` (REV-01..REV-90), `check_context.py`, `context.py check`,
     `check_contracts.py` and `verify_boundaries.py` pass; design `check_docs.py` passes.
   - Smoke S1–S4 on GitHub passed on these pins: run `25144061`.
-- Not verified: starting from a Feed row against a real API; a resolve that wins the race
-  against the move; correlation acting on the same alert at the same time; a commit whose
-  response is lost; the full browser suite.
+- Executed on 2026-12-23 on the merged code, on a real local stack without Kafka, in a narrow
+  window: from the Feed row of a v1 alert in Global, create and link (201), open the incident
+  from the row's chip, then create and move from the same row (201). The Feed showed each new
+  incident within seconds, the first incident kept 0 alerts, both incidents' and the alert's
+  histories agree, and the API logged no warning or 5xx.
+- Not verified: a resolve that wins the race against the move; correlation acting on the same
+  alert at the same time; a commit whose response is lost; the full browser suite.
 
 ## 2026-12-22 Running on the company's infrastructure (REV-89)
 
