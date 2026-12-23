@@ -2,11 +2,12 @@
 
 ## 2026-12-23 Link an alert to a new incident (REV-90)
 
-Branch `feat/link-alert-new-incident` in design, contracts, api, frontend and this repository;
-not merged or deployed. This repository pins the branch heads: design `3155846`, contracts
-`d343e0c`, api `62fc47d` (pyproject and lock: that reference and the content hash only) and
-frontend `e7b9b6d`; merge commits keep them valid. Domain keeps contracts `574f5fc`, because
-only the HTTP schemas changed. No migration.
+Merged on 2026-12-23: design #80 `f303d57`, contracts #31 `2101d2d`, api #55 `bd52c60`,
+frontend #81 `84b343f` and this repository's #124; not deployed. This repository pins the
+branch heads, which the merge commits keep valid: design `3155846`, contracts `d343e0c`,
+api `62fc47d` (pyproject and lock: that reference and the content hash only) and frontend
+`e7b9b6d`. Domain keeps contracts `574f5fc`, because only the HTTP schemas changed. No
+migration.
 
 Link to incident also offers New incident: a title that starts as the alert's name, an
 optional description and a severity. An alert that no active incident owns is created and
