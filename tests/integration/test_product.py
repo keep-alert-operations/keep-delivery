@@ -289,6 +289,131 @@ def test_incident_move_notes_and_search(browser, real_db, cipher, profile, v1):
     assert client.get(base + "/" + first["id"] + "/alerts").json()["data"] == []
 
 
+def move_to_new(client, tenant, source, alert, revision="1", command=None, title="Moved"):
+    return client.post(
+        f"/api/tenants/{tenant}/incidents/move-to-new",
+        json={
+            "command_id": command or str(uuid4()),
+            "title": title,
+            "description": "Split from the first incident",
+            "severity": "critical",
+            "source_id": source,
+            "source_revision": revision,
+            "alert_ids": [alert],
+        },
+    )
+
+
+def test_move_to_new_incident_is_one_change(browser, real_db, cipher, profile, v1):
+    """Requirements: REV-90; incident operations 1, 6, 9, 17 and 18."""
+    from test_incident_note_revision import RestrictedDatabase
+
+    client, principal = browser
+    tenant, alert = admit_alert(real_db, cipher, profile, v1)
+    base = f"/api/tenants/{tenant}/incidents"
+    source = client.post(
+        base,
+        json={
+            "command_id": str(uuid4()),
+            "title": "Source",
+            "severity": "high",
+            "alert_ids": [alert],
+        },
+    ).json()["data"]["id"]
+    original = client.app.state.db
+    client.app.state.db = RestrictedDatabase(real_db)
+    try:
+        command, title = str(uuid4()), "Moved " + str(uuid4())
+        moved = move_to_new(client, tenant, source, alert, command=command, title=title)
+        assert moved.status_code == 201, moved.text
+        created = moved.json()["data"]["destination"]["id"]
+        again = move_to_new(client, tenant, source, alert, command=command, title=title)
+        assert again.json() == moved.json()
+
+        detail = client.get(f"{base}/{created}").json()["data"]
+        assert (detail["title"], detail["severity"]) == (title, "critical")
+        assert (detail["status"], detail["origin"]) == ("open", "manual")
+        assert (detail["assignee_id"], detail["revision"]) == (None, "1")
+        assert detail["total_linked"] == "1"
+        assert client.get(f"/api/tenants/{tenant}/alerts/{alert}").json()["data"][
+            "active_incident_id"
+        ] == created
+
+        left = client.get(f"{base}/{source}").json()["data"]
+        assert (left["total_linked"], left["revision"], left["status"]) == ("0", "2", "open")
+        found = client.get(base, params={"q": title}).json()["data"]
+        assert [row["id"] for row in found] == [created]
+
+        (entry,) = client.get(f"{base}/{created}/activity").json()["data"]
+        assert (entry["kind"], entry["actor_id"]) == ("created", str(principal))
+        assert entry["evidence"]["source_id"] == source
+        assert entry["evidence"]["alert_ids"] == [alert]
+        (entry,) = [
+            row
+            for row in client.get(f"{base}/{source}/activity").json()["data"]
+            if row["kind"] == "move"
+        ]
+        assert entry["evidence"]["destination_id"] == created
+    finally:
+        client.app.state.db = original
+
+
+def test_refused_move_to_new_changes_nothing(browser, real_db, cipher, profile, v1, tenant):
+    """Requirements: REV-90; incident operations 1, 6 and 18."""
+    client, principal = browser
+    home, alert = admit_alert(real_db, cipher, profile, v1)
+    base = f"/api/tenants/{home}/incidents"
+
+    def incident(where, *alerts):
+        created = client.post(
+            f"/api/tenants/{where}/incidents",
+            json={
+                "command_id": str(uuid4()),
+                "title": "Incident",
+                "severity": "high",
+                "alert_ids": list(alerts),
+            },
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["data"]["id"]
+
+    with real_db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO tenant_grants(tenant_id,principal_id,role) VALUES(%s,%s,'edit')",
+            (tenant, principal),
+        )
+    owner, other, resolved = incident(home, alert), incident(home), incident(home)
+    foreign = incident(tenant)
+    closed = client.post(
+        f"{base}/{resolved}/status",
+        json={"command_id": str(uuid4()), "expected_revision": "1", "status": "resolved"},
+    )
+    assert closed.status_code == 200, closed.text
+    with real_db.transaction() as conn:
+        conn.execute(
+            "UPDATE tenant_grants SET role='view' WHERE tenant_id=%s AND principal_id=%s",
+            (tenant, principal),
+        )
+
+    title = "Refused " + str(uuid4())
+    closed_revision = closed.json()["data"]["revision"]
+    for where, source, revision, status, code in (
+        (home, owner, "9", 409, "revision_conflict"),
+        (home, other, "1", 409, "ownership_conflict"),
+        (home, resolved, closed_revision, 409, "incident_resolved"),
+        (home, foreign, "1", 404, "not_found"),
+        (tenant, foreign, "1", 403, "forbidden"),
+    ):
+        refused = move_to_new(client, where, source, alert, revision, title=title)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (status, code)
+
+    with real_db.transaction() as conn:
+        assert not conn.execute("SELECT 1 FROM incidents WHERE title=%s", (title,)).fetchone()
+    detail = client.get(f"/api/tenants/{home}/alerts/{alert}").json()["data"]
+    assert detail["active_incident_id"] == owner
+    assert client.get(f"{base}/{owner}").json()["data"]["revision"] == "1"
+
+
 def test_retired_counterpart_never_exposes_content(browser, real_db, cipher, profile, v1):
     client, _ = browser
     tenant, alert = admit_alert(real_db, cipher, profile, v1)
