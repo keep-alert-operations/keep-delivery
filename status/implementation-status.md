@@ -1,5 +1,39 @@
 # Implementation status
 
+## 2026-12-23 Link an alert to a new incident (REV-90)
+
+Branch `feat/link-alert-new-incident` in design, contracts, api, frontend and this repository;
+not merged or deployed. This repository pins the branch heads: design `3155846`, contracts
+`d343e0c`, api `62fc47d` (pyproject and lock: that reference and the content hash only) and
+frontend `e7b9b6d`; merge commits keep them valid. Domain keeps contracts `574f5fc`, because
+only the HTTP schemas changed. No migration.
+
+Link to incident also offers New incident: a title that starts as the alert's name, an
+optional description and a severity. An alert that no active incident owns is created and
+linked with `POST /incidents`, as before. An alert that another active incident owns uses the
+new `POST /incidents/move-to-new`, which creates the incident and moves the alert in one
+transaction. After a 409 the typed values stay and the dialog shows the current owner.
+
+- Executed on 2026-12-23 on the branch code:
+  - keep-delivery, against a throwaway PostgreSQL 18: `test_product.py` 11 passed; its two new
+    tests fail on main's API with 405. Auto-resolution, tickets, notes, assistant and
+    retention: 45 passed, 22 skipped (they need Elasticsearch).
+  - keep-api: 698 unit tests and `ruff check` pass. Twelve rounds of each race: no deadlock,
+    5xx or empty incident.
+  - keep-frontend: `link-incident.spec.ts`, `workspace.spec.ts` and `worker-scope.spec.ts` in
+    Chrome, 20 passed. The two regression tests for the review findings (one failed read of the
+    owner blocked the form; a long emoji title could not be sent once edited) fail without
+    their fixes. `npm ci`, `npm run generate` (no diff), `tsc --noEmit` and `prettier --check`
+    pass with the new contracts pin.
+  - A browser against the branch's API with a throwaway PostgreSQL, before those two fixes:
+    create and link, a real 409 with the draft kept, then create and move, 11 of 11 checks.
+  - `verify_documents.py` (REV-01..REV-90), `check_context.py`, `context.py check`,
+    `check_contracts.py` and `verify_boundaries.py` pass; design `check_docs.py` passes.
+  - Smoke S1–S4 on GitHub passed on these pins: run `25144061`.
+- Not verified: starting from a Feed row against a real API; a resolve that wins the race
+  against the move; correlation acting on the same alert at the same time; a commit whose
+  response is lost; the full browser suite.
+
 ## 2026-12-22 Running on the company's infrastructure (REV-89)
 
 Merged on 2026-12-23: design #79 `f9c36e2`, contracts #30 `ab90606`, migrations #26
