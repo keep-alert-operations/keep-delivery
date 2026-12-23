@@ -39,21 +39,31 @@ The minimal recovery-evidence resource kinds include `audit`. Audit retirement u
 
 ## Authenticated service bindings and worker roles
 
-Set `KEEP_ELASTICSEARCH_API_KEY` as a workload-scoped secret and
-`KEEP_ELASTICSEARCH_CA_FILE` to the mounted trust bundle. Optional
-`KEEP_ELASTICSEARCH_CLIENT_CERT` and `KEEP_ELASTICSEARCH_CLIENT_KEY` must be
-provided together. Credentials and nondevelopment search bindings require HTTPS;
-certificate verification cannot be disabled through application settings.
+Sign in to Elasticsearch with the workload-scoped secret
+`KEEP_ELASTICSEARCH_API_KEY`, or with `KEEP_ELASTICSEARCH_USERNAME` and the secret
+`KEEP_ELASTICSEARCH_PASSWORD` together, never both. Set `KEEP_ELASTICSEARCH_CA_FILE`
+to the mounted trust bundle. Optional `KEEP_ELASTICSEARCH_CLIENT_CERT` and
+`KEEP_ELASTICSEARCH_CLIENT_KEY` must be provided together. Credentials and
+nondevelopment search bindings require HTTPS. `KEEP_ELASTICSEARCH_VERIFY_CERTS=false`
+turns certificate verification off for search only (REV-89): anyone on the network
+path can then impersonate Elasticsearch and read its credential, so prefer the CA
+file. It can't be combined with a CA file or a client certificate. The Python client
+is 8.x and works with Elasticsearch 8 and 9.
 These settings use the [official Elasticsearch client authentication/TLS options](https://www.elastic.co/docs/reference/elasticsearch/clients/python/connecting).
 
-Kafka accepts `KEEP_KAFKA_SECURITY_PROTOCOL=SSL` or `SASL_SSL` for private
-deployments. Configure `KEEP_KAFKA_CA_FILE` and, if required, the paired
+Kafka accepts `KEEP_KAFKA_SECURITY_PROTOCOL=SSL`, `SASL_SSL` or `SASL_PLAINTEXT` for
+private deployments. Configure `KEEP_KAFKA_CA_FILE` and, if required, the paired
 `KEEP_KAFKA_CLIENT_CERT`/`KEEP_KAFKA_CLIENT_KEY` plus secret
 `KEEP_KAFKA_KEY_PASSWORD`. SASL requires `KEEP_KAFKA_SASL_MECHANISM` (`PLAIN`,
 `SCRAM-SHA-256` or `SCRAM-SHA-512`), `KEEP_KAFKA_SASL_USERNAME` and secret
-`KEEP_KAFKA_SASL_PASSWORD`; it is accepted only with TLS. Other mechanisms need
-a reviewed adapter extension. Plaintext is limited to isolated development.
+`KEEP_KAFKA_SASL_PASSWORD`. `SASL_PLAINTEXT` (REV-89) takes none of the certificate
+settings and encrypts nothing: alert data, and the password with `PLAIN`, cross the
+network in the clear. Use it only where the broker offers no TLS listener. Other
+mechanisms need a reviewed adapter extension. `PLAINTEXT` without sign-in is limited
+to isolated development.
 Application idempotence, acknowledgement and offset settings remain fixed.
+On slow nodes, raise the CEL compile limit with `KEEP_CEL_COMPILE_TIMEOUT_SECONDS`
+(default 1 second on Linux, at most 10) on the API, processor, correlation and indexer.
 See the [official Kafka Python client configuration](https://docs.confluent.io/kafka-clients/python/2.15/overview.html).
 
 `KEEP_RECOVERY_BINDING` names the mounted JSON `EvidenceBinding` and

@@ -10,6 +10,7 @@ from importlib.metadata import version
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tomllib
@@ -158,12 +159,13 @@ def relock(context, index, git_base, runner=subprocess.run):
     # Execute with the Python interpreter that owns the pinned Poetry tool. Stage
     # remains standard-library-only; remapping uses Poetry's native hash authority.
     try:
-        if version("poetry") != "2.3.1":
-            raise ValueError("Mirror remapping requires exactly Poetry 2.3.1")
+        # The repositories' requires-poetry range, >=2.3.1,<2.4 (REV-89).
+        if not re.fullmatch(r"2\.3\.[1-9]\d*", version("poetry")):
+            raise ValueError("Mirror remapping requires Poetry 2.3 (2.3.1 or newer)")
         import tomlkit
         from poetry.packages.locker import Locker
     except ImportError as error:
-        raise ValueError("Run relock with the Python interpreter containing Poetry 2.3.1") from error
+        raise ValueError("Run relock with the Python interpreter containing Poetry 2.3") from error
     project_path = context / "pyproject.toml"
     lock_path = context / "poetry.lock"
     original_text = project_path.read_text(encoding="utf-8")

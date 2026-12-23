@@ -19,7 +19,7 @@ Prepare `keep-indexer-env` and `keep-indexer-bindings` as in the main guide:
 - `KEEP_ENVIRONMENT=development`, `KEEP_ROLE=indexer` (set by the Job), the shared `KEEP_DEPLOYMENT_EPOCH`, a
   restricted worker login and the usual wrapping/profile settings.
 - `KEEP_ELASTICSEARCH_URL=https://SUPPLIED_ES_HOST:PORT`, a valid CA file and
-  the actual supported API-key or client-certificate authentication.
+  the actual supported API-key, username/password or client-certificate authentication.
 - `KEEP_ELASTICSEARCH_INDEX` equal to the reserved alias in the binding.
 - Current host and PostgreSQL clock evidence at the paths mounted by the Job.
 - `search-binding.json`, based on the [example](../../deploy/openshift/load-test/search-binding.example.json).

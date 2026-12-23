@@ -15,7 +15,7 @@
     },
     {
       "name": "CONFIG_SECRET",
-      "description": "Environment of the dedicated identity database login: KEEP_DATABASE_URL, KEEP_DEPLOYMENT_EPOCH, the wrapping key, KEEP_ADAPI_URL, KEEP_ADAPI_CLIENT_ID and KEEP_SUPERADMIN_GROUP.",
+      "description": "Environment of the dedicated identity database login: KEEP_DATABASE_URL, KEEP_DEPLOYMENT_EPOCH, the wrapping key, KEEP_ADAPI_URL, KEEP_ADAPI_CLIENT_ID, KEEP_SUPERADMIN_GROUP and, optionally, KEEP_ADAPI_CA_FILE (REV-89).",
       "required": true
     },
     {
