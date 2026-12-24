@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -244,3 +245,54 @@ $result | ConvertTo-Json -Compress
         assert result[f"{launcher}-ui"] == "-Profile is only valid with -Action Start."
         assert result[f"{launcher}-full"] == "-Profile is only valid with -Action Start."
         assert "does not belong to the set" in result[f"{launcher}-invalid"]
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is not installed")
+def test_only_the_api_and_review_service_get_the_assistant_key():
+    """A process inherits its launcher's environment, so the key is out of it except while
+    the two processes that call the model start; the caller's shell gets it back."""
+    for launcher in (IDENTITY, RUNTIME):
+        starts = [line for line in launcher.splitlines() if "Start-Process" in line]
+        assert len(starts) == 1 and "Invoke-WithAssistantKey" in starts[0]
+        assert "} finally { Restore-AssistantKey $assistantKeys; Pop-Location }" in launcher
+    script = r"""
+$ErrorActionPreference = 'Stop'
+. (Join-Path $root 'scripts/local-profile.ps1')
+function Read-Child {
+    & $python -c "import os; print(*(os.environ.get(n, '-') for n in ('KEEP_LOCAL_ASSISTANT_API_KEY', 'KEEP_ASSISTANT_API_KEY')))"
+}
+$result = [ordered]@{}
+foreach ($case in @(@('local', 'key-1', $null), @('direct', $null, 'key-2'), @('both', 'key-1', 'key-2'), @('none', $null, $null))) {
+    Remove-Item Env:KEEP_LOCAL_ASSISTANT_API_KEY, Env:KEEP_ASSISTANT_API_KEY -ErrorAction SilentlyContinue
+    if ($case[1]) { $env:KEEP_LOCAL_ASSISTANT_API_KEY = $case[1] }
+    if ($case[2]) { $env:KEEP_ASSISTANT_API_KEY = $case[2] }
+    $keys = Hide-AssistantKey
+    $seen = [ordered]@{ before = Read-Child }
+    foreach ($role in 'Adapi', 'Api', 'Ingestion', 'Frontend', 'source', 'indexer', 'correlation', 'assistant_review') {
+        $seen[$role] = Invoke-WithAssistantKey $role $keys { Read-Child }
+    }
+    $seen.after = Read-Child
+    Restore-AssistantKey $keys
+    $seen.restored = Read-Child
+    $result[$case[0]] = $seen
+}
+$result | ConvertTo-Json -Compress
+"""
+    assert PWSH is not None
+    prelude = f"$root = '{ROOT}'\n$python = '{sys.executable}'\n"
+    completed = subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-Command", prelude + script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    expected = {"local": "key-1", "direct": "key-2", "both": "key-1", "none": "-"}
+    restored = {"local": "key-1 -", "direct": "- key-2", "both": "key-1 key-2", "none": "- -"}
+    for case, seen in result.items():
+        assert seen.pop("restored") == restored[case]
+        with_key = {role: seen.pop(role) for role in ("Api", "assistant_review")}
+        assert set(with_key.values()) == {f"- {expected[case]}"}, case
+        assert set(seen.values()) == {"- -"}, case

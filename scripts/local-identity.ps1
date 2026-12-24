@@ -56,7 +56,7 @@ function Start-Owned([hashtable]$Definition) {
     if (@($script:records | Where-Object { $_.Role -eq $Definition.Role -and (Get-OwnedProcess $_) }).Count) { return }
     # A process with a Metrics port serves /metrics there; the others serve none.
     if ($Definition.Metrics) { $env:KEEP_METRICS_PORT = $Definition.Metrics } else { Remove-Item Env:KEEP_METRICS_PORT -ErrorAction SilentlyContinue }
-    $process = Start-Process -FilePath $Definition.File -ArgumentList $Definition.Arguments -WorkingDirectory $Definition.Directory -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $state "$($Definition.Role).out.log") -RedirectStandardError (Join-Path $state "$($Definition.Role).err.log")
+    $process = Invoke-WithAssistantKey $Definition.Role $assistantKeys { Start-Process -FilePath $Definition.File -ArgumentList $Definition.Arguments -WorkingDirectory $Definition.Directory -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $state "$($Definition.Role).out.log") -RedirectStandardError (Join-Path $state "$($Definition.Role).err.log") }
     Remove-Item Env:KEEP_METRICS_PORT -ErrorAction SilentlyContinue
     $record = [pscustomobject]@{ Role=$Definition.Role; Id=$process.Id; StartTime=$process.StartTime.ToUniversalTime().ToString('o'); Profile=$script:profileName }
     $script:records = @($script:records | Where-Object { $_.Role -ne $Definition.Role }) + @($record)
@@ -102,6 +102,7 @@ function Stop-LegacyIdentityContainers {
 }
 
 Push-Location -LiteralPath $repository
+$assistantKeys = Hide-AssistantKey
 try {
     $portJson = & $python scripts/local_v2.py ports
     if ($LASTEXITCODE -ne 0) { throw 'Invalid local port configuration; no services changed.' }
@@ -206,4 +207,4 @@ with httpx.Client(verify=ssl.create_default_context(cafile=str(certificate)),tru
     foreach ($record in $script:records) { if (-not (Get-OwnedProcess $record)) { throw "$($record.Role) exited during startup; inspect its local log." } }
     Write-Host 'Keep: https://localhost:3443 | OpenLDAP: ldap://127.0.0.1:58389 | mock ADAPI: http://127.0.0.1:58092'
     Write-Host 'Local usernames and passwords: .local/identity/credentials.json'
-} finally { Pop-Location }
+} finally { Restore-AssistantKey $assistantKeys; Pop-Location }

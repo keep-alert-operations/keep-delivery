@@ -47,6 +47,7 @@ function Stop-Worker($record) {
     }
 }
 Push-Location -LiteralPath $repository
+$assistantKeys = $null
 try {
     New-Item -ItemType Directory -Path $state -Force | Out-Null
     $restartManaged = $Action -eq 'Start' -and ([bool]$Restart -or -not (Test-Path -LiteralPath $stackMarker))
@@ -95,6 +96,8 @@ try {
         return
     }
     Checked { & scripts/local-identity.ps1 -Action Start -Restart:$restartManaged -Profile $Profile }
+    # Only now: local-identity.ps1 runs in this process and gives the key to the API.
+    $assistantKeys = Hide-AssistantKey
     $values = Get-Content -LiteralPath '.local/identity/app-environment.json' -Raw | ConvertFrom-Json
     foreach ($item in $values.PSObject.Properties) { [Environment]::SetEnvironmentVariable($item.Name,[string]$item.Value,'Process') }
     if ($profileName -eq 'ui') {
@@ -123,7 +126,7 @@ try {
         $review = $role -eq 'assistant_review'
         $env:KEEP_DATABASE_URL = if ($review) { $env:KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL } else { $env:KEEP_LOCAL_WORKER_DATABASE_URL }
         $env:KEEP_POOL_SIZE = if ($review) { '2' } else { '1' }
-        $process = Start-Process -FilePath $python -ArgumentList "-m $($modules[$role])" -WorkingDirectory $repository -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $state "$role.out.log") -RedirectStandardError (Join-Path $state "$role.err.log")
+        $process = Invoke-WithAssistantKey $role $assistantKeys { Start-Process -FilePath $python -ArgumentList "-m $($modules[$role])" -WorkingDirectory $repository -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $state "$role.out.log") -RedirectStandardError (Join-Path $state "$role.err.log") }
         $record = [pscustomobject]@{ Role=$role; Id=$process.Id; StartTime=$process.StartTime.ToUniversalTime().ToString('o'); WorkerId=0; Profile=$profileName }
         $record.WorkerId = Worker-Id $record
         $current += $record
@@ -145,4 +148,4 @@ try {
     }
     Write-Host 'Core local Keep is running: https://localhost:3443'
     Write-Host 'Correlation and maintenance are always on; protected recovery remains gated; optional local v2 uses scripts/local-v2.ps1.'
-} finally { Pop-Location }
+} finally { Restore-AssistantKey $assistantKeys; Pop-Location }

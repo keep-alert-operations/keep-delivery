@@ -435,6 +435,12 @@ wrong shape) or `fake:slow` (75 seconds, past the 60-second limit of one model c
 show the panel's can't-reach-the-model state. Anything else gets a short help answer. With the
 fake stopped, the panel says it can't reach its model.
 
+A real model needs a key. Set `KEEP_LOCAL_ASSISTANT_API_KEY` in the shell you start from
+(`KEEP_ASSISTANT_API_KEY` works too; the first wins). Start gives it, as
+`KEEP_ASSISTANT_API_KEY`, only to the Product API and the review service; no other
+process gets either name, and the key is not written to the generated environment. Start
+leaves running processes alone, so use `-Restart` after changing the key.
+
 **The review service (REV-82)** always runs next to the workers as `assistant_review`
 (`python -m keep.assistant.review`), with its own login `keep_local_assistant_review` and
 two connections. With the assistant off it does nothing. Start creates the login, so the
