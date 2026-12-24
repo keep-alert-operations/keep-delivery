@@ -1,5 +1,21 @@
 # Implementation status
 
+## 2026-12-24 Sign-in screens without company account wording
+
+Frontend #84 `cc7060c` and design #81 `746bf89` merged on 2026-12-24, and this repository pins
+both; not deployed. No REV number, no migration, no API or contract change: identity
+configuration 1 records the user's decision, and how people sign in is unchanged.
+
+The sign-in page, the signed-out and connection-problem cards and the account menu no longer
+mention the company username, password or account. The "Need help signing in?" control is gone.
+The fields and the sign-in error messages stay as they were.
+
+- Executed on 2026-12-24 on the branch code:
+  - Type check, formatting, design's document check and the CI check of both repositories.
+  - Smoke S1–S4 on GitHub passed, run `89019bb1`.
+- Not verified: `sign-in.spec.ts`, updated for this change but not run. The client guide's
+  sign-in screenshot still shows the old page.
+
 ## 2026-12-24 Resizable alert table columns
 
 Frontend #83 merged on 2026-12-24 as `976f443`, which this repository pins; not deployed. No
