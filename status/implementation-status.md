@@ -1,5 +1,20 @@
 # Implementation status
 
+## 2026-12-24 Sign-in cards fit a phone
+
+Frontend #86 merged on 2026-12-24 as `931acf6`, which this repository pins; not deployed. No
+REV number, no migration, no API or contract change. The pin also brings frontend #85, which
+only fixes the Environment column case in `alert-environment.spec.ts`.
+
+The sign-in card stayed 428 px wide and the signed-out card 472 px on narrower windows, so the
+page scrolled sideways. Both now shrink with the window; at 768 px and wider nothing changes.
+
+- Executed on 2026-12-24 on the branch code:
+  - `sign-in.spec.ts` (13) and `theme.spec.ts` (2) in Chrome passed. The new case, both cards at
+    390 and 320 px, fails on the code before the change.
+  - Type check, formatting and the CI check. Smoke S1–S4 on GitHub passed, run `8cb6a2c6`.
+- Not verified: a real phone; phone widths were checked in desktop Chrome.
+
 ## 2026-12-24 Sign-in screens without company account wording
 
 Frontend #84 `cc7060c` and design #81 `746bf89` merged on 2026-12-24, and this repository pins
@@ -15,7 +30,7 @@ The fields and the sign-in error messages stay as they were.
   - Smoke S1–S4 on GitHub passed, run `89019bb1`.
 - Client guide `sign-in.png` retaken from `/sign-in` at `cc7060c`, and `index.html` rebuilt. The
   rebuild also brings in the REV-77 guide text that was missing from it.
-- Not verified: `sign-in.spec.ts`, updated for this change but not run.
+- `sign-in.spec.ts`, updated for this change, was first run with the entry above and passed.
 
 ## 2026-12-24 Resizable alert table columns
 
