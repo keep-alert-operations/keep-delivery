@@ -1,5 +1,26 @@
 # Implementation status
 
+## 2026-12-24 Resizable alert table columns
+
+Frontend #83 merged on 2026-12-24 as `976f443`, which this repository pins; not deployed. No
+REV number, no migration, no API or contract change: preset operations 4 already makes column
+widths transient.
+
+Columns in the Feed and on a preset's results page resize by dragging a heading's right edge,
+or with the arrow keys on it. The other columns keep their width, grouped results share the
+widths, and they reset when the page is left or reloaded. The preset editor's preview and the
+dashboard tables don't resize.
+
+- Executed on 2026-12-24 on the branch code:
+  - `column-resize.spec.ts` in Chrome, 2 passed; both fail on the code before the change. Nine
+    related specs, 51 of 52 passed; the failure, the Environment column case in
+    `alert-environment.spec.ts`, fails the same way on `250c903`.
+  - In Chrome with simulated data at 1000, 1400 and 1600 px, light and dark: headings and rows
+    stay aligned, also for viewers and in presets without an Alert column.
+  - Type check, formatting and the CI check. Smoke S1–S4 on GitHub passed, run `7443b67a`.
+- Not verified: touch screens; widths after the next page of results or a live refresh; the
+  full browser suite.
+
 ## 2026-12-23 Link an alert to a new incident (REV-90)
 
 Merged on 2026-12-23: design #80 `f303d57`, contracts #31 `2101d2d`, api #55 `bd52c60`,
