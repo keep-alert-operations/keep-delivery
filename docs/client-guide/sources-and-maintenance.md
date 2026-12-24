@@ -32,6 +32,8 @@ Prepared on 11 October 2026 using these checked-out revisions **plus their exist
 
 **Revised 16 November 2026 (REV-73):** Keep's own sign-in page replaced the Keycloak form. `sign-in.png` was retaken at 1421x701 in headless Chrome from `/sign-in` on the local stack running keep-frontend `8e36bc7` (branch `codex/ldap-adapi-login`, unmerged). Getting started and Troubleshooting and glossary no longer describe single sign-on or the idle timeout; other chapters were not re-inspected.
 
+**Revised 24 December 2026:** `sign-in.png` was retaken at 1421x701 in headless Chrome from `/sign-in` on the local stack running keep-frontend `cc7060c` (main), after the sign-in page lost its company account wording and the **Need help signing in?** control. It also shows the lighthouse logo. The chapters are unchanged. The rebuilt reading edition now also has the v1 alert text (REV-77) that the Feed and search and Working alerts chapters gained on 18 November.
+
 The guide does not replace the specifications. [Worker scope](../../../keep-design/specs/spec-worker-scope.md) overrides older automatic maintenance-release, inactivity, retention and assignment-cleanup algorithms. Current UI corrections override older acknowledgement and dashboard controls. [Delivery readiness](../../status/delivery-readiness.md) keeps production gates open; this guide does not close them.
 
 ## Chapter authority map
@@ -53,7 +55,7 @@ The PNGs are unedited product screenshots using synthetic data. The SVGs are ori
 
 | Guide asset | Original / basis |
 |---|---|
-| [sign-in.png](assets/sign-in.png) | Keep's own `/sign-in` page (REV-73), light theme, captured 16 November 2026; replaces the Keycloak form captured 10 November and, before it, the [login-theme screenshot](../../qualification/login-theme-2026-09-27/login.png) |
+| [sign-in.png](assets/sign-in.png) | Keep's own `/sign-in` page (REV-73), light theme, captured 24 December 2026; replaces the capture of 16 November, the Keycloak form captured 10 November and, before it, the [login-theme screenshot](../../qualification/login-theme-2026-09-27/login.png) |
 | [feed-desktop.png](assets/feed-desktop.png) | Local Feed in Global with synthetic v1 alerts, captured 10 November 2026; replaces the [Feed screenshot of 11 October](../../qualification/feed-rename-2026-10-11/feed-desktop.png) |
 | [dashboard.png](assets/dashboard.png) | Local dashboard with three synthetic count panels and an unsaved name edit, captured 10 November 2026; replaces the [dashboard toolbar evidence](../../qualification/dashboard-provenance-removal-2026-10-09/toolbar-dirty.png) |
 | [concept-map.svg](assets/concept-map.svg) | System product model and tenant boundaries |
