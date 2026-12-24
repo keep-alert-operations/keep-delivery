@@ -409,8 +409,9 @@ In a Claude Code session opened at the workspace root (not inside one repository
   running `smoke_remote.py run` or `wait`, whatever it tests: older code, another task
   folder or `--main`. Claude Code wakes the session when the work ends, and the gate
   checks that stop again. A dev server, a test suite, a monitor or another command
-  doesn't hold the gate, and a failed run's results are still shown at once. A subagent
-  that hangs keeps the gate quiet until it is stopped.
+  doesn't hold the gate. A failed run's results and the one message about a removed
+  checkout (both below) don't wait for the work either. A subagent that hangs keeps the
+  gate quiet until it is stopped.
 - **Results.** A passed report allows finishing; a failed, partial or blocked one
   sends the agent back once to handle it.
 - **A removed checkout.** An edited checkout that no longer exists, such as a

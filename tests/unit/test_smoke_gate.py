@@ -869,10 +869,12 @@ def test_other_background_work_does_not_hold_the_reminder(session, task):
 def test_a_failed_run_is_shown_while_background_work_goes_on(session):
     """A3: only the reminder waits for a subagent; a failed run's results never do.
 
+    That holds while another task folder has no run yet, too.
     Requirements: smoke gate background work plan A3.
     """
     session.edit()
     run_id = session.remote_report(session.api, result="failed")
+    session.edit(path=session.worktree() / "src/app.py")
     result = session.stop(background_tasks=[background("subagent")])
     assert is_block(result) and f"Smoke run {run_id} failed" in result["reason"]
 
@@ -1028,6 +1030,8 @@ def test_an_edited_worktree_removed_while_its_run_is_live_allows(session):
 def test_a_question_to_the_user_is_allowed_once_per_code_state(session):
     session.edit()
     session.say("Should I also update the guide? I'm waiting for your answer before I go on.")
+    # A stop that passes for the session's own work leaves the allowance for the next one.
+    assert session.stop(background_tasks=[background("subagent")]) is None
     assert session.stop() is None
     assert is_block(session.stop())
     session.edit("value = 4\n")
