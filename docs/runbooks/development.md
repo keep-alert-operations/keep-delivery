@@ -404,16 +404,23 @@ In a Claude Code session opened at the workspace root (not inside one repository
   stopped, the block message names `smoke_remote.py wait` for its run. A headless
   `claude -p` session ends with its turn and kills such a run, so it runs the command
   in the foreground (see [Run smoke on GitHub](#run-smoke-on-github-the-default)).
+- **While the session's own background work is running**, a stop is allowed without
+  counting too. That is a subagent, workflow, teammate or cloud session, or a shell
+  running `smoke_remote.py run` or `wait`, whatever it tests: older code, another task
+  folder or `--main`. Claude Code wakes the session when the work ends, and the gate
+  checks that stop again. A dev server, a test suite, a monitor or another command
+  doesn't hold the gate, and a failed run's results are still shown at once. A subagent
+  that hangs keeps the gate quiet until it is stopped.
 - **Results.** A passed report allows finishing; a failed, partial or blocked one
   sends the agent back once to handle it.
 - **A removed checkout.** An edited checkout that no longer exists, such as a
   worktree removed after the work, counts as tested when a passing GitHub run during
   the session tested changed content of it, or such a run is still live. Otherwise
   the agent is sent back once.
-- **A missing run** blocks every stop, except once per code state when the agent is
-  waiting for the user's answer: its last message says so, or the app's wrap_up is
-  blocked on the user. A follow-up question at the end of a finished report doesn't
-  count. After five blocks in the session, across code states, the gate lets that
+- **A missing run** otherwise blocks every stop, except once per code state when the
+  agent is waiting for the user's answer: its last message says so, or the app's
+  wrap_up is blocked on the user. A follow-up question at the end of a finished report
+  doesn't count. After five blocks in the session, across code states, the gate lets that
   stop and every later one through, with one message, so a broken setup can't trap
   a session.
 - Committing tested content keeps it covered. A change to the fingerprint

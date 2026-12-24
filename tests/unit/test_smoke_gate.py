@@ -10,9 +10,12 @@ retro decision P3, which capped missing-run reminders per session; remote smoke 
 only checkouts this session's edit tools changed count, worktree changes need a run
 again (superseding the load plan's A1 and A3, which only noticed them, because a
 GitHub run can test them), and a remote run needs no smoke-runner subagent while
-local runs keep that rule. The fixtures copy the shapes of Claude Code's session
-transcript and ``subagents/agent-*.meta.json`` files, and of ``smoke_remote.py``'s
-reports and run records.
+local runs keep that rule; smoke gate background work plan
+(.plans/2026-12-24-smoke-gate-background-work.md) A1-A3, from the user's 2026-12-24
+retro decision P3, which lets a stop through while this session's own smoke command or
+subagents are still working. The fixtures copy the shapes of Claude Code's session
+transcript, ``subagents/agent-*.meta.json`` files and ``background_tasks``, and of
+``smoke_remote.py``'s reports and run records.
 """
 
 from __future__ import annotations
@@ -466,7 +469,7 @@ def test_a_remote_run_past_the_wait_limit_blocks(session):
 
 
 def test_a_remote_run_for_older_content_does_not_count(session):
-    """A7: a run in progress for other content doesn't hold the gate open."""
+    """A7: a run for other content that this session didn't start doesn't hold the gate open."""
     session.edit()
     session.remote_run(session.api)
     session.edit("value = 3\n")
@@ -809,6 +812,71 @@ def test_a_live_smoke_lock_allows(session):
     assert session.stop() is None
 
 
+def background(kind: str, status: str = "running", **fields) -> dict:
+    """An entry of the stop payload's ``background_tasks``, as Claude Code 2.1.355 sends it."""
+    return {"id": "b1", "type": kind, "status": status, "description": "smoke", **fields}
+
+
+WS, SPACED_WS = Path("C:/ws"), Path("C:/my ws")  # paths with a space need the & "..." form
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        background("subagent", agent_type="general-purpose"),
+        background(
+            "shell", command=state.remote_command(WS, WS / "keep-delivery", [WS / "keep-api"])
+        ),
+        background(
+            "shell", command=state.remote_wait_command(SPACED_WS, SPACED_WS / "keep-delivery", "1")
+        ),
+    ],
+    ids=["subagent", "smoke run", "smoke wait with quoted paths"],
+)
+def test_this_sessions_own_background_work_holds_the_reminder_until_it_ends(session, task):
+    """A1: Claude Code wakes the session when this work ends, and that stop is checked again.
+
+    The commands are the ones the gate hands out. Before, a stop seconds after the smoke
+    run started was refused, because the client saves its record only after measuring.
+    Requirements: smoke gate background work plan A1; retro P3 (2026-12-24).
+    """
+    session.edit()
+    assert session.stop(background_tasks=[task]) is None
+    saved = json.loads(gate.state_path(session.ws, session.id).read_text())
+    assert saved["missing_blocks"] == {}
+    assert is_block(session.stop(background_tasks=[]))
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        background("shell", command="npm run dev -- --port 3100"),
+        background("shell", command="python -m pytest tests/unit/test_smoke_remote.py -k run"),
+        background("monitor", command="tail -f smoke.log"),
+        background("subagent", status="completed", agent_type="general-purpose"),
+    ],
+    ids=["server", "tests of the smoke client", "monitor", "finished subagent"],
+)
+def test_other_background_work_does_not_hold_the_reminder(session, task):
+    """A2: a server may never end, so waiting for it would switch the gate off.
+
+    Requirements: smoke gate background work plan A2; retro P3 (2026-12-24).
+    """
+    session.edit()
+    assert is_block(session.stop(background_tasks=[task]))
+
+
+def test_a_failed_run_is_shown_while_background_work_goes_on(session):
+    """A3: only the reminder waits for a subagent; a failed run's results never do.
+
+    Requirements: smoke gate background work plan A3.
+    """
+    session.edit()
+    run_id = session.remote_report(session.api, result="failed")
+    result = session.stop(background_tasks=[background("subagent")])
+    assert is_block(result) and f"Smoke run {run_id} failed" in result["reason"]
+
+
 # ------------------------------------------------------------- covering run
 
 
@@ -1015,26 +1083,6 @@ def test_a_question_answered_earlier_in_the_turn_is_not_waiting(session):
 
 
 # ------------------------------------------------------------- review round 1
-
-
-def test_only_a_smoke_runner_in_background_tasks_counts_as_running(session):
-    """A background shell or another agent that mentions smoke doesn't hold the gate open."""
-    session.edit()
-    tasks = [
-        {
-            "task_id": "b1",
-            "task_type": "local_bash",
-            "description": "pytest tests/unit/test_smoke_gate.py",
-        },
-        {"task_id": "a2", "task_type": "local_agent", "description": "Review smoke runner change"},
-    ]
-    assert is_block(session.stop(background_tasks=tasks))
-    runner = session.subagent(None, finished=False)
-    old = __import__("time").time() - 2 * gate.RUNNING_FRESH_SECONDS
-    for path in session.subagents.glob("*"):
-        os.utime(path, (old, old))  # its files alone no longer look fresh
-    listed = {"task_id": runner, "task_type": "local_agent", "description": "Run smoke"}
-    assert session.stop(background_tasks=[listed]) is None
 
 
 def test_a_synthetic_entry_in_a_haiku_runner_still_counts(session):
