@@ -450,13 +450,22 @@ def test_scale_datasets():
     assert roundtrip.dump() == directory.dump()
 
 
+def logged(stream, count):
+    """The log, once it has ``count`` lines. The mock answers before it logs, so wait."""
+    deadline = time.monotonic() + 5
+    while stream.getvalue().count("\n") < count and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return [json.loads(line) for line in stream.getvalue().splitlines()]
+
+
 def test_log_lines_hold_no_client_id_or_values(start):
     """Requirements: REV-73; plan Decisions (ClientId secret), A10 spirit."""
     stream = io.StringIO()
     server = start(log_stream=stream, client_id="super-secret-client-id")
     get(server, "/users", {"samAccountName": "local-admin"}, client_id="super-secret-client-id")
+    logged(stream, 1)  # Each request has its own thread: keep the lines in order.
     get(server, "/users", {"samAccountName": "local-admin"}, client_id="guessed-secret")
-    lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+    lines = logged(stream, 2)
     assert [line["status"] for line in lines] == [200, 401]
     assert lines[0]["params"] == ["samAccountName"] and lines[0]["path"] == "/users"
     text = stream.getvalue()
