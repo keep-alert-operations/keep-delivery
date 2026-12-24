@@ -29,11 +29,20 @@ Claude Code runs this from the workspace's ``.claude/settings.json`` hooks:
     live local smoke lock;
   - a covering run that failed, was partial or was blocked: block once with its results,
     then allow;
-  - no covering run: block, naming one ``smoke_remote.py run`` command per group. The only
-    exception is a stop that waits for the user's answer (its last message says so, or
-    the app's wrap_up is blocked on the user), allowed once per code state. After five
-    such blocks in the session, across code states, the gate gives up: it lets that stop
-    and every later one through, with one notice, so a broken setup can't loop forever.
+  - no covering run, but this session's own background work is still running: allow
+    without counting. Claude Code wakes the session when that work ends, and the gate
+    checks that stop again. Own work is what the payload's ``background_tasks`` lists as a
+    running subagent, workflow, teammate or cloud session, or as a shell running
+    ``smoke_remote.py run`` or ``wait``. Such a command counts from its start, before it
+    has saved the record above, and whatever content it tests: a run for older code only
+    delays the block until it ends. Servers, test runs, monitors and other shells don't
+    count;
+  - no covering run otherwise: block, naming one ``smoke_remote.py run`` command per group.
+    The only exception is a stop that waits for the user's answer (its last message says
+    so, or the app's wrap_up is blocked on the user), allowed once per code state. After
+    five such blocks in the session, across code states, the gate gives up: it lets that
+    stop and every later one through, with one notice, so a broken setup can't loop
+    forever.
 
 The fingerprint is ``smoke_state.fingerprint``, the same one the smoke reports record, so
 a commit of tested content stays covered. Session state lives in
@@ -83,6 +92,10 @@ STATE_LOCK_STALE_SECONDS = 30
 PATH_KEYS = ("file_path", "notebook_path", "path")
 EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 EDIT_KEYS = ("file_path", "notebook_path")
+# Types in the Stop payload's ``background_tasks`` whose end wakes the session, so the gate
+# can ask then. A shell may be a server, so only one running the remote smoke client counts.
+OWN_WORK = frozenset({"subagent", "workflow", "teammate", "cloud session"})
+SMOKE_CLIENT = re.compile(r"(?<![\w-])smoke_remote\.py[\"']?\s+(?:run|wait)\b")
 # State fields and their empty values; a file from an older gate lacks the newer ones.
 FIELDS = {
     "baselines": dict,
@@ -547,17 +560,14 @@ def waiting_for_user(payload: dict) -> bool:
     return bool(WAITING.search((final_text or "")[-600:]))
 
 
-def running_smoke_task(payload: dict) -> bool:
-    """True when ``background_tasks`` lists a smoke-runner (its task ID names its meta file)."""
-    directory = subagent_dir(payload)
-    if directory is None:
-        return False
+def own_work_running(payload: dict) -> bool:
+    """True while ``background_tasks`` lists work whose end wakes this session again."""
     for task in payload.get("background_tasks") or []:
-        task_id = str(task.get("task_id") or "") if isinstance(task, dict) else ""
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", task_id):
+        if not isinstance(task, dict) or task.get("status") != "running":
             continue
-        meta = smoke_state.read_object(directory / f"agent-{task_id}.meta.json")
-        if meta is not None and meta.get("agentType") == "smoke-runner":
+        if task.get("type") in OWN_WORK:
+            return True
+        if task.get("type") == "shell" and SMOKE_CLIENT.search(str(task.get("command") or "")):
             return True
     return False
 
@@ -648,10 +658,8 @@ def local_evidence(payload: dict, workspace: Path, now: float) -> dict:
     """The local smoke-runner rule, for the main checkouts the local stack runs from."""
     runners, problems = smoke_runners(payload)
     lock = stack_delivery(workspace) / ".local/smoke/lock"
-    running = (
-        any(not r["finished"] and r.get("fresh") for r in runners)
-        or bool(smoke_state.lock_holder(lock, now))
-        or running_smoke_task(payload)
+    running = any(not r["finished"] and r.get("fresh") for r in runners) or bool(
+        smoke_state.lock_holder(lock, now)
     )
     reports = []
     for runner in runners:
@@ -974,7 +982,7 @@ def judge(
             + "; ".join(local["problems"][:3])
             + "), so it can't confirm a local smoke-runner run. Tell the user."
         )
-    if not missing:
+    if not missing or own_work_running(payload):
         return None
 
     if waiting_for_user(payload) and update(
