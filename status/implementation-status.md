@@ -13,8 +13,9 @@ The fields and the sign-in error messages stay as they were.
 - Executed on 2026-12-24 on the branch code:
   - Type check, formatting, design's document check and the CI check of both repositories.
   - Smoke S1–S4 on GitHub passed, run `89019bb1`.
-- Not verified: `sign-in.spec.ts`, updated for this change but not run. The client guide's
-  sign-in screenshot still shows the old page.
+- Client guide `sign-in.png` retaken from `/sign-in` at `cc7060c`, and `index.html` rebuilt. The
+  rebuild also brings in the REV-77 guide text that was missing from it.
+- Not verified: `sign-in.spec.ts`, updated for this change but not run.
 
 ## 2026-12-24 Resizable alert table columns
 
