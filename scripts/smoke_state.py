@@ -8,8 +8,9 @@ are covered. Both use this module, so they always agree on what changed.
   ``keep-design``: a main child repository or one of its git worktrees.
 * An *app change* is a content change outside the excluded paths below. Docs,
   CI files and agent files don't need a smoke run.
-* The *fingerprint* is a SHA-256 over ``path -> blob hash`` of the working tree
-  (tracked and untracked, not ignored). It depends on content only, so a commit
+* The *fingerprint* is a SHA-256 over ``path -> blob id`` of the working tree
+  (tracked and untracked, not ignored), each blob id being the one ``git add``
+  would store, line-ending rules included. It depends on content only, so a commit
   of already-tested content keeps the fingerprint. ``ALGORITHM_VERSION`` changes
   whenever the algorithm or the excluded paths change, which invalidates older
   reports.
@@ -24,13 +25,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import tempfile
 
 ALGORITHM_VERSION = 1
 NON_APP_REPOS = frozenset({"keep-design"})
 _EXCLUDED_EVERYWHERE = ("docs/", ".github/", ".claude/")
 _EXCLUDED_IN_DELIVERY = ("workspace/", "status/", "qualification/")
 _GIT_TIMEOUT = 60
+# How long smoke_remote.py waits for GitHub, and the gate for smoke_remote.py. The job
+# itself stops after 30 minutes.
+REMOTE_WAIT_SECONDS = 40 * 60
 
 
 @dataclass(frozen=True)
@@ -63,7 +70,8 @@ def is_app_path(repo: str, path: str) -> bool:
     return True
 
 
-def git(root: Path, *args: str, stdin: str | None = None) -> str:
+def git(root: Path, *args: str, stdin: str | None = None, env: dict[str, str] | None = None) -> str:
+    """Run git in ``root``; ``env`` adds variables to this process's environment."""
     result = subprocess.run(
         ["git", "-C", str(root), *args],
         input=stdin,
@@ -73,6 +81,7 @@ def git(root: Path, *args: str, stdin: str | None = None) -> str:
         errors="surrogateescape",
         timeout=_GIT_TIMEOUT,
         check=False,
+        env={**os.environ, **env} if env else None,
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -172,29 +181,72 @@ def _changed_paths(root: Path) -> list[str]:
     return [entry[3:] for entry in output.split("\0") if len(entry) > 3]
 
 
-def fingerprint(checkout: Checkout) -> str:
-    """Content fingerprint of the checkout's app files (see the module docstring)."""
-    root = checkout.path
+def _index_blobs(root: Path, env: dict[str, str] | None = None) -> dict[str, str]:
     blobs: dict[str, str] = {}
-    for entry in git(root, "ls-files", "-s", "-z").split("\0"):
+    for entry in git(root, "ls-files", "-s", "-z", env=env).split("\0"):
         if "\t" not in entry:
             continue
         meta, path = entry.split("\t", 1)
         blobs[path] = meta.split()[1]
+    return blobs
+
+
+def _staged_blobs(root: Path, paths: list[str]) -> dict[str, str]:
+    """``path -> blob id`` of the index as it would be after ``git add`` of ``paths``.
+
+    The paths are staged into a throwaway copy of the index with ``--info-only``,
+    so git applies its own conversion rules while the real index and the object
+    store stay untouched. ``git hash-object`` can't do this: it doesn't read the
+    index, so under ``text=auto`` it converts CRLF to LF even for a file whose
+    index blob holds CRLF, which ``git add`` keeps.
+    """
+    if not paths:
+        return _index_blobs(root)
+    index = git(root, "rev-parse", "--path-format=absolute", "--git-path", "index").strip()
+    with tempfile.TemporaryDirectory(prefix="keep-smoke-", ignore_cleanup_errors=True) as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        if Path(index).is_file():
+            # copy2 keeps the index's mtime, which git's racy-entry check needs:
+            # a fresh mtime would make a same-size rewrite in the same tick look
+            # unchanged, and keep its old blob id.
+            shutil.copy2(index, env["GIT_INDEX_FILE"])
+        git(
+            root,
+            "update-index",
+            "--add",
+            "--info-only",
+            "-z",
+            "--stdin",
+            stdin="\0".join(paths) + "\0",
+            env=env,
+        )
+        return _index_blobs(root, env)
+
+
+def index_blobs(root: Path, env: dict[str, str] | None = None) -> dict[str, str]:
+    """``path -> blob id`` of the checkout's index, or of the one ``env`` names."""
+    return _index_blobs(root, env)
+
+
+def digest(repo: str, blobs: dict[str, str]) -> str:
+    """The fingerprint of ``path -> blob id``, app files only."""
+    result = hashlib.sha256()
+    for path in sorted(blobs):
+        if is_app_path(repo, path):
+            result.update(f"{path}\0{blobs[path]}\n".encode("utf-8", "surrogateescape"))
+    return f"v{ALGORITHM_VERSION}:{result.hexdigest()}"
+
+
+def fingerprint(checkout: Checkout) -> str:
+    """Content fingerprint of the checkout's app files (see the module docstring)."""
+    root = checkout.path
     changed = _changed_paths(root)
     present = [path for path in changed if (root / path).is_file()]
+    blobs = _staged_blobs(root, present)
     for path in changed:
         if path not in present:
             blobs.pop(path, None)
-    if present:
-        hashes = git(root, "hash-object", "--stdin-paths", stdin="\n".join(present) + "\n")
-        for path, blob in zip(present, hashes.split(), strict=True):
-            blobs[path] = blob
-    digest = hashlib.sha256()
-    for path in sorted(blobs):
-        if is_app_path(checkout.repo, path):
-            digest.update(f"{path}\0{blobs[path]}\n".encode("utf-8", "surrogateescape"))
-    return f"v{ALGORITHM_VERSION}:{digest.hexdigest()}"
+    return digest(checkout.repo, blobs)
 
 
 def work_in_progress(checkout: Checkout) -> dict:
@@ -231,17 +283,64 @@ def head(checkout: Checkout) -> dict:
     return {"branch": branch, "commit": commit}
 
 
+def _delivery_python(stack_delivery: Path) -> Path:
+    if os.name != "nt":
+        return Path(stack_delivery) / ".venv/bin/python"
+    return Path(stack_delivery) / ".venv/Scripts/python.exe"
+
+
 def smoke_command(workspace: Path, stack_delivery: Path) -> str:
     """The exact PowerShell command the smoke-runner runs.
 
     The finish gate's message and the bootstrap permission rule both use this
     string, so a rule that allows it matches the command character for character.
     """
-    python = Path(stack_delivery) / ".venv/Scripts/python.exe"
-    if os.name != "nt":
-        python = Path(stack_delivery) / ".venv/bin/python"
+    python = _delivery_python(stack_delivery)
     script = Path(stack_delivery) / "scripts/smoke.py"
     return f'& "{python}" "{script}" run --workspace "{Path(workspace)}"'
+
+
+_BARE_PATH = re.compile(r"[A-Za-z0-9_.:\\/-]+")
+
+
+def remote_prefix(stack_delivery: Path) -> str:
+    """The start of every ``smoke_remote.py`` command the finish gate names.
+
+    Claude Code matches a wildcard PowerShell allow rule only against a command that
+    doesn't start with the call operator: ``& "python.exe" "script.py" run *`` never
+    matched, ``python.exe script.py run *`` did (CLI 2.1.220, headless ``claude -p``
+    runs on 2026-12-11). So the interpreter and script are named bare when their paths
+    need no quotes; otherwise the command needs ``& "..."`` and asks for permission.
+    """
+    python = _delivery_python(stack_delivery)
+    script = Path(stack_delivery) / "scripts/smoke_remote.py"
+    if _BARE_PATH.fullmatch(str(python)) and _BARE_PATH.fullmatch(str(script)):
+        return f"{python} {script}"
+    return f'& "{python}" "{script}"'
+
+
+def remote_command(workspace: Path, stack_delivery: Path, checkouts: list[Path]) -> str:
+    """The PowerShell command that runs S1-S4 on GitHub for one task folder's checkouts."""
+    named = "".join(f' --checkout "{Path(path)}"' for path in checkouts)
+    return f'{remote_prefix(stack_delivery)} run --workspace "{Path(workspace)}"{named}'
+
+
+def remote_wait_command(workspace: Path, stack_delivery: Path, run_id: str) -> str:
+    """The PowerShell command that collects a remote run whose client stopped."""
+    return f'{remote_prefix(stack_delivery)} wait --workspace "{Path(workspace)}" --run-id {run_id}'
+
+
+def remote_rules(stack_delivery: Path) -> list[str]:
+    """Permission rules for ``smoke_remote.py run`` and ``wait`` with any arguments.
+
+    The checkout paths vary, so the rules can't be exact; ``smoke_remote.py`` itself
+    refuses checkouts outside the workspace and repositories outside the manifest.
+    None when the command needs the call operator, which no wildcard rule allows.
+    """
+    prefix = remote_prefix(stack_delivery)
+    if prefix.startswith("&"):
+        return []
+    return [f"PowerShell({prefix} run *)", f"PowerShell({prefix} wait *)"]
 
 
 def read_json(path: Path) -> dict | list | None:

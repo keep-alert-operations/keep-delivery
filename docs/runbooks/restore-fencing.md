@@ -8,7 +8,9 @@ independently supplied evidence checkpoint. **It has no reopen command.**
 `collected` means transport completeness, never restored application correctness.
 Correlation and maintenance have no gate since REV-39 (2026-10-24), so restore does
 not turn them off; maintenance window deletion stays closed through `recovery` and
-`human_auth`.
+`human_auth`. Preset and dashboard deletion needs no recovery evidence since
+REV-87 (2026-12-20), so a rollback restore brings back any preset or dashboard
+deleted after the restore point; tell the affected users to delete it again.
 
 Only run this during a coordinated recovery on the intended restored database.
 The infrastructure owners perform backup/restore and supply the independently

@@ -1,0 +1,5 @@
+# Additions for scripts/ci_stack.py on a Linux CI machine, used after compose.yaml.
+services:
+  kong:
+    # Docker Desktop provides this name; Docker on Linux needs it mapped.
+    extra_hosts: ["host.docker.internal:host-gateway"]

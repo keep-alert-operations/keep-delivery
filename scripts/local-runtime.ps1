@@ -7,10 +7,10 @@ $repository = Split-Path -Parent $PSScriptRoot
 $state = Join-Path $repository '.local/runtime'
 $python = Join-Path $repository '.venv/Scripts/python.exe'
 $compose = Join-Path $repository 'deploy/local/compose.yaml'
-$modules = @{ source='keep.processor.main'; correlation='keep.correlation.main'; indexer='keep.search.main' }
+$modules = @{ source='keep.processor.main'; correlation='keep.correlation.main'; indexer='keep.search.main'; assistant_review='keep.assistant.review' }
 # Each worker serves /metrics on its own loopback port (REV-74), scraped by the stack's
 # Prometheus. The API and ingestion ports are in local-identity.ps1.
-$metrics = @{ source='59103'; indexer='59104'; correlation='59105' }
+$metrics = @{ source='59103'; indexer='59104'; correlation='59105'; assistant_review='59106' }
 $recordFile = Join-Path $state 'workers.json'
 $stackMarker = Join-Path $state 'compose-stack.json'
 $env:KEEP_LOCAL_KAFKA_PORT = '19093'
@@ -79,7 +79,7 @@ try {
     Checked { & $python scripts/local_runtime.py migrate-search }
     Checked { & $python scripts/local_runtime.py probe }
     Checked { & $python -m keep.search.local_bootstrap --evidence qualification/pytest-local-runtime-es.xml }
-    $roles = @('source','indexer','correlation')
+    $roles = @('source','indexer','correlation','assistant_review')
     $current = @()
     foreach ($role in $roles) {
         $existing = @($records | Where-Object { $_.Role -eq $role -and (Owned $_) })
@@ -90,6 +90,11 @@ try {
         }
         $env:KEEP_WORKER_HEALTH_PATH = Join-Path $state "$role.health.json"
         $env:KEEP_METRICS_PORT = $metrics[$role]
+        # The assistant's review service (REV-82) signs in with its own login, which reads the
+        # chats of every tenant, and holds one connection more for its heartbeat.
+        $review = $role -eq 'assistant_review'
+        $env:KEEP_DATABASE_URL = if ($review) { $env:KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL } else { $env:KEEP_LOCAL_WORKER_DATABASE_URL }
+        $env:KEEP_POOL_SIZE = if ($review) { '2' } else { '1' }
         $process = Start-Process -FilePath $python -ArgumentList "-m $($modules[$role])" -WorkingDirectory $repository -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $state "$role.out.log") -RedirectStandardError (Join-Path $state "$role.err.log")
         $record = [pscustomobject]@{ Role=$role; Id=$process.Id; StartTime=$process.StartTime.ToUniversalTime().ToString('o'); WorkerId=0 }
         $record.WorkerId = Worker-Id $record
@@ -98,6 +103,8 @@ try {
     }
     $current | ConvertTo-Json -AsArray | Set-Content -LiteralPath $recordFile -Encoding utf8
     Remove-Item Env:KEEP_METRICS_PORT -ErrorAction SilentlyContinue
+    $env:KEEP_DATABASE_URL = $env:KEEP_LOCAL_WORKER_DATABASE_URL
+    $env:KEEP_POOL_SIZE = '1'
     Checked { & $python scripts/local_runtime.py wait-workers }
     if (Test-Path -LiteralPath (Join-Path $repository '.local/operators/verification.json')) {
         Checked { & scripts/local-v2.ps1 -Action Start -Restart:$restartManaged }

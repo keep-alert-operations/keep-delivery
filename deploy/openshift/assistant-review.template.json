@@ -1,0 +1,242 @@
+{
+  "apiVersion": "template.openshift.io/v1",
+  "kind": "Template",
+  "metadata": {
+    "name": "keep-assistant-review",
+    "annotations": {
+      "description": "REV-82: the assistant's review service, python -m keep.assistant.review from the Product API image. It reads the users' assistant chats, lists the assistant's problems and learns how each user works. It needs PostgreSQL and the model endpoint only: no Kafka, Elasticsearch, Redis, ADAPI, wrapping key or operator credential. Apply migration 0073 first. Stopping it stops the reviewing and nothing else."
+    }
+  },
+  "parameters": [
+    {
+      "name": "PRODUCT_API_IMAGE",
+      "description": "The Product API image, by digest; it carries keep.assistant.review.",
+      "required": true
+    },
+    {
+      "name": "CONFIG_SECRET",
+      "description": "Environment of the review service alone: KEEP_ENVIRONMENT, KEEP_DEPLOYMENT_EPOCH, KEEP_DATABASE_URL with its own login (granted keep_assistant_review), and the same KEEP_ASSISTANT_PROVIDER, KEEP_ASSISTANT_URL, KEEP_ASSISTANT_MODEL, KEEP_ASSISTANT_API_KEY and KEEP_ASSISTANT_CA_FILE as the Product API.",
+      "required": true
+    },
+    {
+      "name": "BINDING_SECRET",
+      "description": "Read-only files mounted at /etc/keep, such as the company CA of the model endpoint.",
+      "required": true
+    },
+    {
+      "name": "SERVICE_ACCOUNT",
+      "required": true
+    },
+    {
+      "name": "REPLICAS",
+      "description": "1, or 0 to stop all reviewing. One copy reviews one chat at a time.",
+      "value": "1",
+      "required": true
+    },
+    {
+      "name": "HEARTBEAT_MAX_AGE_SECONDS",
+      "description": "The service writes its health file every 5 seconds, also during a model call.",
+      "value": "60",
+      "required": true
+    },
+    {
+      "name": "METRICS_PORT",
+      "description": "Serves /metrics on the pod network; admit only the metrics collector.",
+      "value": "9464",
+      "required": true
+    },
+    {
+      "name": "CPU_REQUEST",
+      "required": true
+    },
+    {
+      "name": "CPU_LIMIT",
+      "required": true
+    },
+    {
+      "name": "MEMORY_REQUEST",
+      "required": true
+    },
+    {
+      "name": "MEMORY_LIMIT",
+      "required": true
+    },
+    {
+      "name": "EPHEMERAL_STORAGE_REQUEST",
+      "required": true
+    },
+    {
+      "name": "EPHEMERAL_STORAGE_LIMIT",
+      "required": true
+    },
+    {
+      "name": "TMP_SIZE_LIMIT",
+      "required": true
+    }
+  ],
+  "objects": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "keep-assistant-review",
+        "labels": {
+          "app": "keep-assistant-review",
+          "app.kubernetes.io/part-of": "keep"
+        }
+      },
+      "spec": {
+        "replicas": "${{REPLICAS}}",
+        "selector": {
+          "matchLabels": {
+            "app": "keep-assistant-review"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "keep-assistant-review",
+              "app.kubernetes.io/part-of": "keep"
+            },
+            "annotations": {
+              "prometheus.io/scrape": "true",
+              "prometheus.io/port": "${METRICS_PORT}",
+              "prometheus.io/path": "/metrics"
+            }
+          },
+          "spec": {
+            "serviceAccountName": "${SERVICE_ACCOUNT}",
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 60,
+            "containers": [
+              {
+                "name": "assistant-review",
+                "image": "${PRODUCT_API_IMAGE}",
+                "command": [
+                  "python",
+                  "-m",
+                  "keep.assistant.review"
+                ],
+                "env": [
+                  {
+                    "name": "KEEP_ROLE",
+                    "value": "assistant-review"
+                  },
+                  {
+                    "name": "KEEP_POOL_SIZE",
+                    "value": "2"
+                  },
+                  {
+                    "name": "KEEP_WORKER_HEALTH_PATH",
+                    "value": "/tmp/worker-health.json"
+                  },
+                  {
+                    "name": "KEEP_METRICS_HOST",
+                    "value": "0.0.0.0"
+                  },
+                  {
+                    "name": "KEEP_METRICS_PORT",
+                    "value": "${METRICS_PORT}"
+                  }
+                ],
+                "envFrom": [
+                  {
+                    "secretRef": {
+                      "name": "${CONFIG_SECRET}"
+                    }
+                  }
+                ],
+                "ports": [
+                  {
+                    "name": "metrics",
+                    "containerPort": "${{METRICS_PORT}}"
+                  }
+                ],
+                "livenessProbe": {
+                  "exec": {
+                    "command": [
+                      "python",
+                      "-m",
+                      "keep.worker_health",
+                      "live",
+                      "--max-age",
+                      "${HEARTBEAT_MAX_AGE_SECONDS}"
+                    ]
+                  },
+                  "timeoutSeconds": 5,
+                  "periodSeconds": 10,
+                  "failureThreshold": 3
+                },
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "python",
+                      "-m",
+                      "keep.worker_health",
+                      "ready",
+                      "--max-age",
+                      "${HEARTBEAT_MAX_AGE_SECONDS}"
+                    ]
+                  },
+                  "timeoutSeconds": 5,
+                  "periodSeconds": 10,
+                  "failureThreshold": 1
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "runAsNonRoot": true,
+                  "seccompProfile": {
+                    "type": "RuntimeDefault"
+                  },
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "${CPU_REQUEST}",
+                    "memory": "${MEMORY_REQUEST}",
+                    "ephemeral-storage": "${EPHEMERAL_STORAGE_REQUEST}"
+                  },
+                  "limits": {
+                    "cpu": "${CPU_LIMIT}",
+                    "memory": "${MEMORY_LIMIT}",
+                    "ephemeral-storage": "${EPHEMERAL_STORAGE_LIMIT}"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "tmp",
+                    "mountPath": "/tmp"
+                  },
+                  {
+                    "name": "bindings",
+                    "mountPath": "/etc/keep",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "tmp",
+                "emptyDir": {
+                  "sizeLimit": "${TMP_SIZE_LIMIT}"
+                }
+              },
+              {
+                "name": "bindings",
+                "secret": {
+                  "secretName": "${BINDING_SECRET}"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

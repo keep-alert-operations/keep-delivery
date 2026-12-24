@@ -29,6 +29,10 @@ scrape_configs:
   - job_name: keep-correlation
     static_configs:
       - targets: ["host.docker.internal:59105"]
+  # The assistant's review service (REV-82). Its logs stay under service "api".
+  - job_name: keep-assistant-review
+    static_configs:
+      - targets: ["host.docker.internal:59106"]
   # The log transport's own counters: records in, written, retried and dropped.
   - job_name: keep-fluent-bit
     metrics_path: /api/v1/metrics/prometheus

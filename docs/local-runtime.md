@@ -178,6 +178,8 @@ release.** Additional capability status:
 
 - Correlation and maintenance are always on (REV-39). Maintenance window
   deletion stays unavailable until protected recovery exists.
+- Presets and dashboards delete without recovery evidence (REV-87), so their
+  Delete works with the `recovery` gate closed.
 - Managed operators/native v2 are available with the optional
   [local Kong/Grafana setup](local-v2.md); company integration remains unqualified.
 - Protected retention/recovery require independent evidence and remaining
@@ -229,13 +231,23 @@ none. `unresolved` lists alerts whose latest source event is missing, which keep
 provider. Each filled alert gets a new projection version, so search shows its
 provider once the indexer applies it.
 
+## Alert environment upgrade (REV-85)
+
+REV-85 adds `environment` to every search document, so upgrade a stack from before
+it with the rebuild above (Start applies migration 0075 first). Nothing needs
+filling: existing v2 alerts keep a NULL column, which reads as production, and v1
+alerts have no environment. Restart local v2 after the rebuild, as above. The
+demo payloads of `scripts/local_v2_verify.py` send no environment, so their alerts
+are production and keep their keys.
+
 ## Always-on correlation and maintenance (REV-39)
 
 Correlation rules and maintenance windows have no capability gate. Per-rule and
 per-window Enable/Disable still apply. `scripts/local_identity.py` always points
 `KEEP_CAPACITY_PROFILE` at `qualification/development-capacity.json`, which sets
 no correlation or maintenance budgets, so both run without limits here. The
-launcher always starts the `correlation` worker with `source` and `indexer`.
+launcher always starts the `correlation` worker with `source`, `indexer` and the
+assistant's review service.
 Window deletion still requires the `recovery` and `human_auth` gates and the
 recovery evidence store, so it remains unavailable until protected recovery exists.
 The REV-30 preview, `scripts/local_correlation.py` and its
@@ -357,6 +369,46 @@ ServiceNow opens its new incident form in a browser tab, which does not load for
 reserved `.example` name. Point it at a real ServiceNow instance you may use to check
 the prefilled form. With the variable empty, incidents show no ticket row.
 
+## Keep assistant (REV-79)
+
+The assistant is off locally unless you name a provider. Set
+`KEEP_LOCAL_ASSISTANT_PROVIDER` to `openai` or `anthropic` before generating the
+environment (`scripts/local_identity.py environment`) and restarting the API; the
+generated environment then points `KEEP_ASSISTANT_URL` at the fake model on
+`http://127.0.0.1:58093` (with `/v1` for OpenAI) and names the model `local-fake`.
+`KEEP_LOCAL_ASSISTANT_URL` and `KEEP_LOCAL_ASSISTANT_MODEL` point it elsewhere. Plain
+`http` is accepted only for loopback addresses in development. The first API start
+with the assistant on can take half a minute longer while the SDKs load. Start the
+fake model next to the API (58092 is the mock ADAPI):
+
+```powershell
+.venv/Scripts/python.exe scripts/local_assistant_model.py --port 58093
+```
+
+It speaks both the OpenAI chat-completions API and the Anthropic messages API with
+scripted replies. "Assign 4 firing alerts to me" searches for firing alerts without
+an owner and prepares assigning them to you; "Assign them to me" prepares assigning
+the alerts selected in the list, and asks which alerts when none are (REV-80); "How
+many alerts are firing?" counts them. Messages containing `fake:down` (HTTP 503), `fake:malformed` (a body of the
+wrong shape) or `fake:slow` (75 seconds, past the 60-second limit of one model call)
+show the panel's can't-reach-the-model state. Anything else gets a short help answer. With the
+fake stopped, the panel says it can't reach its model.
+
+**The review service (REV-82)** always runs next to the workers as `assistant_review`
+(`python -m keep.assistant.review`), with its own login `keep_local_assistant_review` and
+two connections. With the assistant off it does nothing. Start creates the login, so the
+first start after this change must be a normal Start, not only `local_identity.py
+environment`. To see it work with the fake model:
+
+1. In two new chats, write "My services are payments-api and checkout-api. How many alerts
+   are firing? fake:wrong". The marker `fake:wrong` makes the fake report a problem.
+2. Wait 15 minutes after the second answer, and up to a minute more.
+3. As a super admin, open Administration, Assistant: one problem, 2 times. In the panel,
+   "What I know about you" lists "my services", learned from 2 chats.
+
+"Remember that my services are payments-api and checkout-api" saves the word at once, and
+"Forget my services" removes it.
+
 ## Logs in Elasticsearch (REV-74)
 
 The Compose stack runs one Fluent Bit. The launcher puts its address in the generated
@@ -441,6 +493,7 @@ application ports do not serve `/metrics`.
 | Source processor | 59103 | `keep-processor` |
 | Indexer | 59104 | `keep-indexer` |
 | Correlation | 59105 | `keep-correlation` |
+| Assistant review service | 59106 | `keep-assistant-review` |
 | Fluent Bit | container port 2020 | `keep-fluent-bit` |
 
 | What | Where |

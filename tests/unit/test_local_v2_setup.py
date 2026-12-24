@@ -131,8 +131,12 @@ def test_login_posts_the_password_sign_in_and_keeps_the_csrf_token(monkeypatch, 
     assert calls == [("POST", "/auth/login"), ("GET", "/auth/session")]
 
 
-def operator_api(monkeypatch, tmp_path, operators):
-    """Local Demo's operator API; a retry or create leaves that operator ready."""
+def operator_api(monkeypatch, tmp_path, operators, refusal=None):
+    """Local Demo's operator API; a retry or create leaves that operator ready.
+
+    With ``refusal``, every command keeps its operation and answers 503 with that code,
+    as the synchronous API does.
+    """
     tenant = str(uuid4())
     base = f"/api/tenants/{tenant}/operators"
     posts = []
@@ -142,6 +146,10 @@ def operator_api(monkeypatch, tmp_path, operators):
             assert request.url.path == base
             return httpx.Response(200, json={"data": operators})
         posts.append(request.url.path)
+        if refusal:
+            if request.url.path == base:
+                operators.append(pending(json.loads(request.content)["name"], refusal))
+            return httpx.Response(503, json={"error": {"code": refusal}})
         if request.url.path == base:
             name = json.loads(request.content)["name"]
             operators.append(
@@ -192,6 +200,31 @@ def test_first_setup_creates_local_demo_sender(monkeypatch, tmp_path):
     assert [o["name"] for o in operators] == ["Local Demo Sender"]
     assert local.read(tmp_path / "demo.json") == {
         "tenant_id": tenant, "operator_id": operators[0]["id"]}
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_first_setup_stops_at_the_closed_gate_for_verify(monkeypatch, tmp_path, existing):
+    """On an empty stack the API answers 503 until verify opens the gate. Setup records
+    the prepared sender, which verify needs. Requirements: operator operations 29."""
+    fenced = "v2_activation_fenced"
+    operators = [pending("Local Demo Sender", fenced)] if existing else []
+    tenant, posts = operator_api(monkeypatch, tmp_path, operators, refusal=fenced)
+    local.setup_operator()
+    assert len(posts) == 1 and len(operators) == 1
+    assert operators[0]["lifecycle"] == "setup_pending"
+    assert local.read(tmp_path / "demo.json") == {
+        "tenant_id": tenant, "operator_id": operators[0]["id"]}
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_setup_still_stops_at_any_other_refusal(monkeypatch, tmp_path, existing):
+    """Requirements: operator operations 29."""
+    code = "operator_capabilities_unverified"
+    operators = [pending("Local Demo Sender", code)] if existing else []
+    operator_api(monkeypatch, tmp_path, operators, refusal=code)
+    with pytest.raises(RuntimeError, match="HTTP 503"):
+        local.setup_operator()
+    assert not (tmp_path / "demo.json").exists()
 
 
 @pytest.mark.parametrize("field", ["operator_id", "tenant_id"])

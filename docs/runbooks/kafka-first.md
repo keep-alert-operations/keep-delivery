@@ -53,7 +53,7 @@ configured Kong peers. No PostgreSQL rule is needed for ingress.
 The owner publishes fresh per-workload clock evidence in the mounted
 `CLOCK_HEALTH_CONFIGMAP` as `health.json`: synchronized boolean, numeric
 `offset_seconds`, and ISO8601 UTC `measured_at`. The evidence must attest the host
-running that workload, be updated within 60 seconds, and prove absolute offset at
+running that workload, be at most 120 seconds old (REV-89), and prove absolute offset at
 most 1 second. Bind scheduling/evidence publication accordingly; a shared stale
 timestamp is insufficient. Product API uses the same clock evidence for mutations. Product/worker mounts also contain `pg-health.json`, supplied by the PostgreSQL owner for the currently authoritative database clock; `KEEP_DATABASE_CLOCK_HEALTH_FILE` binds it. Ingress has no PG clock dependency.
 Kong uses its plugin clock-health file; only isolated local setup opts out.

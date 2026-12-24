@@ -12,6 +12,15 @@ see [identity configuration](https://github.com/keep-alert-operations/keep-desig
 [Daily directory refresh](runbooks/openshift.md#daily-directory-refresh-rev-75)). It is
 a scheduled one-off run, not a directory worker; the local stack stays manual.
 
+**Later user decision — 2026-12-15 (REV-82):** one always-running service goes over the
+users' assistant chats, `python -m keep.assistant.review` from the Product API image
+([`assistant-review.template.json`](../deploy/openshift/assistant-review.template.json),
+[Assistant review service](runbooks/openshift.md#assistant-review-service-rev-82)). It is
+the only background service added since REV-34, with its own database login, and the local
+launcher starts it as `assistant_review`. It also deletes learned items that were out of use
+for 60 days, the only timed cleanup in Keep. No maintenance, retention, assignment,
+directory, operator or live worker comes back.
+
 **Later correction — REV-35:** automatic directory synchronization is now
 nice-to-have. The earlier REV-34 identity statements below are historical;
 [current worker scope](https://github.com/keep-alert-operations/keep-design/blob/main/specs/spec-worker-scope.md#4-directory-synchronization-is-nice-to-have)

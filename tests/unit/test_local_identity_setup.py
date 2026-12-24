@@ -188,6 +188,37 @@ def test_environment_names_ldap_and_adapi_and_no_provider_settings(setup):
     assert "KEEP_SUPERADMIN_OBJECT_ID" not in values
 
 
+def test_assistant_is_off_unless_a_local_provider_is_named(setup, monkeypatch):
+    """Requirements: REV-79; assistant 11 (off unless configured; the local fake model)."""
+    write_legacy(setup.ROOT)
+    setup.prepare()
+    monkeypatch.delenv("KEEP_LOCAL_ASSISTANT_PROVIDER", raising=False)
+    assert not [key for key in setup.environment() if key.startswith("KEEP_ASSISTANT_")]
+    monkeypatch.setenv("KEEP_LOCAL_ASSISTANT_PROVIDER", "openai")
+    values = setup.environment()
+    assert values["KEEP_ASSISTANT_PROVIDER"] == "openai"
+    assert values["KEEP_ASSISTANT_URL"] == "http://127.0.0.1:58093/v1"
+    assert values["KEEP_ASSISTANT_MODEL"] == "local-fake"
+    monkeypatch.setenv("KEEP_LOCAL_ASSISTANT_PROVIDER", "Anthropic")
+    values = setup.environment()
+    assert values["KEEP_ASSISTANT_PROVIDER"] == "anthropic"
+    assert values["KEEP_ASSISTANT_URL"] == "http://127.0.0.1:58093"
+    monkeypatch.setenv("KEEP_LOCAL_ASSISTANT_PROVIDER", "other")
+    with pytest.raises(SystemExit):
+        setup.environment()
+
+
+def test_the_review_service_gets_its_own_login_once_it_exists(setup):
+    """Requirements: REV-82; worker scope 7 (its own login, not keep_worker's)."""
+    write_legacy(setup.ROOT)
+    setup.prepare()
+    name = "KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL"
+    assert name not in setup.environment()
+    creds = setup.credentials()
+    setup.save(setup.STATE / "credentials.json", {**creds, "assistant_review_password": "pw"})
+    assert setup.environment()[name].startswith("postgresql://keep_local_assistant_review:pw@")
+
+
 def test_remap_mapping_comes_from_credentials_and_the_label_table(setup):
     """Requirements: REV-73; plan "One-time local remap"."""
     write_legacy(setup.ROOT)
@@ -303,11 +334,12 @@ def test_local_metrics_ports_match_what_prometheus_scrapes():
         ("keep-processor", "59103"),
         ("keep-indexer", "59104"),
         ("keep-correlation", "59105"),
+        ("keep-assistant-review", "59106"),
     ):
         # One job and one port per process, set by the launcher that starts it.
         assert f'job_name: {job}\n    static_configs:\n      - targets: ["host.docker.internal:{port}"]' in scrape
         assert f"'{port}'" in launchers
-    assert scrape.count("job_name:") == 6 and "fluent-bit:2020" in scrape
+    assert scrape.count("job_name:") == 7 and "fluent-bit:2020" in scrape
     compose = (root / "deploy/local/compose.yaml").read_text()
     assert "127.0.0.1:${KEEP_LOCAL_PROMETHEUS_PORT:-59090}:9090" in compose
     assert "../monitoring/prometheus:/etc/prometheus/rules:ro" in compose

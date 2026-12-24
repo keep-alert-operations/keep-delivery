@@ -325,6 +325,15 @@ def environment():
             "KEEP_LOCAL_WORKER_URL",
             f"postgresql://keep_local_worker:{creds['worker_password']}@127.0.0.1:55433/keep_local?connect_timeout=5",
         ),
+        # REV-82: the assistant's review service has its own login. `database` creates it, so
+        # a stack from before it has none until its next start.
+        **(
+            {
+                "KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL": f"postgresql://keep_local_assistant_review:{creds['assistant_review_password']}@127.0.0.1:55433/keep_local?connect_timeout=5"
+            }
+            if creds.get("assistant_review_password")
+            else {}
+        ),
         "KEEP_WRAPPING_KEY": creds["wrapping_key"],
         "KEEP_DEPLOYMENT_EPOCH": creds["deployment_epoch"],
         "KEEP_PUBLIC_ORIGIN": ORIGIN,
@@ -366,7 +375,31 @@ def environment():
         "KEEP_SERVICENOW_URL": os.environ.get(
             "KEEP_LOCAL_SERVICENOW_URL", "https://servicenow.example"
         ),
+        **assistant_environment(),
         "PYTHONPATH": "",
+    }
+
+
+ASSISTANT_MODEL_URL = "http://127.0.0.1:58093"
+
+
+def assistant_environment():
+    """REV-79: the assistant, opt-in, on the local fake model (scripts/local_assistant_model.py).
+
+    ``KEEP_LOCAL_ASSISTANT_PROVIDER`` (``openai`` or ``anthropic``) turns it on; unset
+    leaves the assistant off. ``KEEP_LOCAL_ASSISTANT_URL`` points at another endpoint.
+    """
+    provider = os.environ.get("KEEP_LOCAL_ASSISTANT_PROVIDER", "").strip().lower()
+    if not provider:
+        return {}
+    if provider not in ("openai", "anthropic"):
+        raise SystemExit("KEEP_LOCAL_ASSISTANT_PROVIDER must be openai or anthropic")
+    # The OpenAI SDK appends /chat/completions and the Anthropic SDK /v1/messages.
+    default = ASSISTANT_MODEL_URL + ("/v1" if provider == "openai" else "")
+    return {
+        "KEEP_ASSISTANT_PROVIDER": provider,
+        "KEEP_ASSISTANT_URL": os.environ.get("KEEP_LOCAL_ASSISTANT_URL", default),
+        "KEEP_ASSISTANT_MODEL": os.environ.get("KEEP_LOCAL_ASSISTANT_MODEL", "local-fake"),
     }
 
 
@@ -433,6 +466,11 @@ def database():
         for role, parent, field in (
             ("keep_local_api", "keep_api", "api_password"),
             ("keep_local_worker", "keep_worker", "worker_password"),
+            (
+                "keep_local_assistant_review",
+                "keep_assistant_review",
+                "assistant_review_password",
+            ),
         ):
             creds.setdefault(field, secrets.token_urlsafe(32))
             if not conn.execute(
