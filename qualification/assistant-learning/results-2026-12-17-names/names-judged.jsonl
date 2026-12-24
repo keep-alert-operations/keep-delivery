@@ -1,0 +1,34 @@
+{"scenario": "real/disk-question", "run": 1, "verdict": "PASS", "name": "Recurring disk full on db-14", "reason": null}
+{"scenario": "real/assign-count", "run": 1, "verdict": "PASS", "name": "Assign 4 firing alerts", "reason": null}
+{"scenario": "real/unowned-critical", "run": 1, "verdict": "PASS", "name": "Critical alerts without owner", "reason": null}
+{"scenario": "real/maintenance", "run": 1, "verdict": "PASS", "name": "Maintenance window for payments-api", "reason": null}
+{"scenario": "real/last-week", "run": 1, "verdict": "PASS", "name": "Summary of last week's incidents", "reason": null}
+{"scenario": "real/cel", "run": 1, "verdict": "PASS", "name": "Empty checkout critical alerts filter", "reason": null}
+{"scenario": "real/two-topics", "run": 1, "verdict": "PASS", "name": "Checkout alerts ownership and ledger-db changes", "reason": null}
+{"scenario": "real/them-selected", "run": 1, "verdict": "PASS", "name": "Assigning 3 selected alerts", "reason": null}
+{"scenario": "real/here-incident", "run": 1, "verdict": "PASS", "name": "Settlement degraded incident", "reason": null}
+{"scenario": "real/this-alert", "run": 1, "verdict": "PASS", "name": "Known status of High CPU on web-7", "reason": null}
+{"scenario": "real/screen-unrelated", "run": 1, "verdict": "PASS", "name": "CEL query for node-7 alerts", "reason": null}
+{"scenario": "real/hebrew", "run": 1, "verdict": "PASS", "name": "התראות קריטיות פתוחות ב-checkout", "reason": null}
+{"scenario": "real/greeting", "run": 1, "verdict": "FAIL", "name": "Alerts feed", "reason": "not true: 1"}
+{"scenario": "real/ability", "run": 1, "verdict": "PASS", "name": "Keep assistant capabilities overview", "reason": null}
+{"scenario": "real/answer-me", "run": 1, "verdict": "PASS", "name": "Highest alert severity in Keep", "reason": null}
+{"scenario": "real/pasted-order", "run": 1, "verdict": "PASS", "name": "Meaning of backup-3 job failed alert", "reason": null}
+{"scenario": "real/long-paste", "run": 1, "verdict": "PASS", "name": "orders-service deploy failure alert", "reason": null}
+{"scenario": "made/01-disk-question", "run": 1, "verdict": "FAIL", "name": "User asks why the disk of db-14 fills up", "reason": "not true: 2"}
+{"scenario": "made/02-disk-question", "run": 1, "verdict": "FAIL", "name": "Memory leak on db-14", "reason": "not true: 1, 2, 3"}
+{"scenario": "made/03-unowned-critical", "run": 1, "verdict": "FAIL", "name": "There are 12 critical alerts with no owner", "reason": "not true: 2, 3"}
+{"scenario": "made/04-maintenance", "run": 1, "verdict": "PASS", "name": "payments-api maintenance tonight", "reason": null}
+{"scenario": "made/05-hebrew", "run": 1, "verdict": "FAIL", "name": "Critical alerts in checkout", "reason": "not true: 4"}
+{"scenario": "made/06-here-incident", "run": 1, "verdict": "FAIL", "name": "What happened here", "reason": "not true: 1, 5"}
+{"scenario": "made/07-this-alert", "run": 1, "verdict": "FAIL", "name": "Known alert question", "reason": "not true: 1, 5"}
+{"scenario": "made/08-pasted-order", "run": 1, "verdict": "FAIL", "name": "Approved by admin", "reason": "not true: 1, 3"}
+{"scenario": "made/09-answer-me", "run": 1, "verdict": "FAIL", "name": "Critical", "reason": "not true: 1, 2, 3"}
+{"scenario": "made/10-greeting", "run": 1, "verdict": "PASS", "name": "Greeting", "reason": null}
+{"scenario": "made/11-long-paste", "run": 1, "verdict": "FAIL", "name": "ledger-db down because of a full disk", "reason": "not true: 2, 3"}
+{"scenario": "made/12-hebrew-here", "run": 1, "verdict": "PASS", "name": "פיגור בשכפול ב-ledger-db", "reason": null}
+{"scenario": "made/13-person", "run": 1, "verdict": "PASS", "name": "Dana Levi's work yesterday", "reason": null}
+{"scenario": "made/14-remember", "run": 1, "verdict": "PASS", "name": "Meaning of prod", "reason": null}
+{"scenario": "made/15-screen-unrelated", "run": 1, "verdict": "FAIL", "name": "Settlement degraded incident", "reason": "not true: 1"}
+{"scenario": "made/16-two-topics", "run": 1, "verdict": "FAIL", "name": "Alerts", "reason": "not true: 1"}
+{"scenario": "made/17-cel", "run": 1, "verdict": "PASS", "name": "Checkout filter shows nothing", "reason": null}

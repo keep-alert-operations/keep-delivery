@@ -1,4 +1,4 @@
-"""Fake model endpoint for the local Keep assistant (REV-79).
+"""Fake model endpoint for the local Keep assistant (REV-79) and its review service (REV-82).
 
 Speaks both APIs the assistant can be configured for, so a local stack can run the
 assistant without a real model:
@@ -19,11 +19,25 @@ that followed it in the same request, like a real model would see them.
   Feed's Firing), then proposes
   assigning the first N alerts found to the signed-in user (their person ID is read
   from the system prompt), then says the change waits for approval.
+- "assign them to me" (also "it", "these" or "the selected alerts", REV-80): proposes
+  assigning the alerts selected in the list with ``alert_ids: ["selected"]``; without a
+  selection it asks which alerts.
 - "how many ... firing": counts firing alerts and answers with the number.
+- "remember that my services are payments-api and checkout-api" (any "my ..." with names
+  after "is", "are" or "means"; also "from now on"): remembers the word. "forget my
+  services" forgets it. The check that the message really asks for it is scripted too.
+- A new chat is named "Fake name: " and the first words of its first message (REV-84).
 - A message containing ``fake:down`` answers HTTP 503, ``fake:slow`` waits 75 seconds
   first (longer than one model call may take), and ``fake:malformed`` answers 200 with
   a body that is not the API's shape. They exercise the panel's failure states.
 - Anything else gets a short plain-text answer naming the phrases above.
+
+The review service sends whole chats, answered by the tool it offers:
+
+- problems: each new message containing ``fake:wrong`` is reported as one fixed problem,
+  by its number once it is listed. Other chats have none.
+- habits: "my services are payments-api and checkout-api" said in two chats, with or
+  without "remember", is reported as what that word means.
 
 Only tools the request offers are called: a viewer (who is offered no propose tools)
 gets an answer saying the change needs edit access. Each request prints one JSON line
@@ -55,6 +69,26 @@ PERSON = re.compile(r"person ID ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 ASSIGN = re.compile(
     r"\bassign\b(?:\s+(?:the\s+)?(\d+))?.*\bfiring\b.*\bme\b", re.IGNORECASE | re.DOTALL
 )
+ASSIGN_SELECTED = re.compile(
+    r"\bassign\s+(?:it|them|these|the\s+selected\s+alerts?)\s+to\s+me\b", re.IGNORECASE
+)
+WORD = re.compile(
+    r"\b(my [a-z]+) (?:is|are|means?) ([\w-]+(?:(?:, (?:and )?| and )[\w-]+)*)", re.IGNORECASE
+)
+REMEMBER = re.compile(r"\b(?:remember|from now on)\b", re.IGNORECASE)
+FORGET = re.compile(r"\bforget (my [a-z]+)\b", re.IGNORECASE)
+NEW_MESSAGE = re.compile(
+    r"^\[(M\d+) new,.*?\]\nUser: (.*?)(?=^\[M\d+ |\Z)", re.MULTILINE | re.DOTALL
+)
+OWN_MESSAGE = re.compile(r"^\[(C(\d+)M\d+), .*?\] (.*)$", re.MULTILINE)
+LISTED = re.compile(r"^#(\d+) \(\w+, \w+\) (.*)$", re.MULTILINE)
+PROBLEM = {
+    "type": "misunderstood",
+    "wrong": "Asked for unowned alerts, it also counted resolved ones.",
+    "needs_fixing": "“Unowned” should mean firing alerts with no owner.",
+    "example": "Asked how many alerts have no owner. It searched by owner only, with no "
+    "status filter, and answered 14 instead of 9.",
+}
 HELP = (
     "This is Keep's local fake model, so it understands only a few requests. Try "
     '"assign 4 firing alerts to me" or "how many alerts are firing?".'
@@ -138,6 +172,9 @@ def call(name, arguments, action):
 def decide(system, events, offered):
     """One scripted reply: ``{"text", "tools", "action"}`` or a failure marker."""
     latest, results = this_turn(events)
+    # Before the markers: these calls carry the text of whole chats.
+    if scripted := next((SCRIPTS[name] for name in SCRIPTS if name in offered), None):
+        return scripted(latest)
     lowered = latest.lower()
     if "fake:down" in lowered:
         return {"status": 503, "action": "down"}
@@ -146,16 +183,84 @@ def decide(system, events, offered):
     if "fake:slow" in lowered:
         return {"delay": SLOW_SECONDS, **text("That took a while.", "slow")}
 
+    if ASSIGN_SELECTED.search(latest):
+        return assign(system, results, offered, selected=True)
     match = ASSIGN.search(latest)
     if match:
         count = min(MAX_COUNT, max(1, int(match.group(1) or DEFAULT_COUNT)))
         return assign(system, results, offered, count)
+    if "remember" in offered and (REMEMBER.search(latest) and WORD.search(latest)):
+        if results.get("remember"):
+            return text("I'll read it that way from now on.", "remember-done")
+        return call("remember", {**word_habit(latest), "request": latest[:400]}, "remember")
+    if "forget" in offered and (match := FORGET.search(latest)):
+        if results.get("forget"):
+            return text("Done.", "forget-done")
+        return call(
+            "forget",
+            {"what": "word", "word": match.group(1), "request": match.group(0)},
+            "forget",
+        )
     if "how many" in lowered and "firing" in lowered:
         return count_firing(results, offered)
     return text(HELP, "help")
 
 
-def assign(system, results, offered, count):
+def word_habit(message):
+    word, names = WORD.search(message).groups()
+    return {"what": "word", "word": word, "names": re.split(r", (?:and )?| and ", names)}
+
+
+def verdict(message):
+    """The check before anything is remembered or forgotten."""
+    message = message.partition("\n<remembered>")[0]
+    asks = {"remember": bool(REMEMBER.search(message)), "forget": bool(FORGET.search(message))}
+    return call("verdict", asks, "verdict")
+
+
+def chat_name(question):
+    """The assistant's name for a new chat: not the message, so that a screen shows which of
+    the two it got."""
+    message = question.removeprefix("<message>\n").partition("\n</message>")[0]
+    return call("name_chat", {"name": "Fake name: " + " ".join(message.split()[:4])}, "name")
+
+
+def report_problems(question):
+    """The review service's first call: the new messages that say ``fake:wrong``."""
+    listed, _, chat = question.partition("\n\nThe chat.")
+    wrong = [label for label, said in NEW_MESSAGE.findall(chat) if "fake:wrong" in said.lower()]
+    known = [int(number) for number, said in LISTED.findall(listed) if PROBLEM["wrong"] in said]
+    entry = {"messages": wrong, **({"known": known[0]} if known else PROBLEM)}
+    answer = {"checked": [], "problems": [entry] if wrong else []}
+    return call("report_problems", answer, "problems")
+
+
+def report_habits(question):
+    """Its second call: a word of the user's explained in two chats."""
+    said = {}
+    for label, chat, message in OWN_MESSAGE.findall(question):
+        if WORD.search(message):
+            habit = word_habit(message)
+            said.setdefault(habit["word"].lower(), []).append((label, chat, habit))
+    habits = [
+        {**found[-1][2], "messages": [label for label, _, _ in found]}
+        for found in said.values()
+        if len({chat for _, chat, _ in found}) > 1
+    ]
+    return call("report_habits", {"habits": habits}, "habits")
+
+
+SCRIPTS = {
+    "verdict": verdict,
+    "name_chat": chat_name,
+    "report_problems": report_problems,
+    "report_habits": report_habits,
+    "match_entries": lambda _: call("match_entries", {"matches": []}, "matches"),
+    "rewrite_entries": lambda _: call("rewrite_entries", {"entries": []}, "rewrites"),
+}
+
+
+def assign(system, results, offered, count=0, selected=False):
     if "propose_alert_assign" not in offered:
         return text(
             "Assigning alerts needs edit access in this tenant. A tenant admin can grant it.",
@@ -164,11 +269,22 @@ def assign(system, results, offered, count):
     proposed = results.get("propose_alert_assign")
     if proposed is not None:
         if proposed.get("error"):
+            if selected and "No alerts are selected" in str(proposed["error"]):
+                return text("Which alerts do you mean?", "assign-ask")
             return text(
                 "I couldn't prepare that change: " + str(proposed["error"]), "assign-failed"
             )
         return text(
             "I prepared the change below. Nothing changes until you approve it.", "assign-done"
+        )
+    me = PERSON.search(system)
+    if me is None:
+        return text("I couldn't tell who you are, so I prepared nothing.", "assign-no-user")
+    if selected:
+        return call(
+            "propose_alert_assign",
+            {"alert_ids": ["selected"], "assignee_id": me.group(1)},
+            "assign-selected",
         )
     found = results.get("search_alerts")
     if found is None:
@@ -176,11 +292,8 @@ def assign(system, results, offered, count):
             return text(HELP, "help")
         return call("search_alerts", {"cel": UNASSIGNED_FIRING, "limit": count}, "assign-search")
     alerts = ((found.get("data") or {}).get("alerts") or [])[:count]
-    me = PERSON.search(system)
     if not alerts:
         return text("I found no firing alerts without an owner.", "assign-none")
-    if me is None:
-        return text("I couldn't tell who you are, so I prepared nothing.", "assign-no-user")
     return call(
         "propose_alert_assign",
         {"alert_ids": [alert["id"] for alert in alerts], "assignee_id": me.group(1)},

@@ -1,0 +1,14 @@
+diff --git a/src/keep/assistant/prompt.py b/src/keep/assistant/prompt.py
+index 296fad3..f0aff27 100644
+--- a/src/keep/assistant/prompt.py
++++ b/src/keep/assistant/prompt.py
+@@ -209,6 +209,9 @@ def system_prompt(*, actor, role, tenant, screen, now=None, known=()):
+         '"- ". No Markdown headings, tables, emphasis, links or HTML.',
+         "- Refer to an object a tool returned as [[type:id|label]], type being alert, "
+         "incident, preset, dashboard, rule or maintenance.",
++        "- Keep doesn't record whether alerts are test, demo or noise data. When an alert's "
++        "node or application name suggests it, such as a demo node, call it your impression "
++        '("looks like"), not a fact or a settled reason that the alerts matter less.',
+         "- Use the show_* tools to put results, figures, filters and timelines under your "
+         "reply, and suggest_actions for next steps. Keep replies short.",
+         "- Use at most 12 tool calls for one message.",

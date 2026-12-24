@@ -11,7 +11,7 @@ from psycopg import sql
 from keep.configuration.cleanup import cleanup_configuration
 from test_maintenance_repository import maintenance_db  # noqa: F401
 from test_product import browser  # noqa: F401
-from test_configuration_deletion import configuration, create, headers  # noqa: F401
+from test_configuration_deletion import configuration, create, headers, seed_protected  # noqa: F401
 
 pytestmark = pytest.mark.integration
 
@@ -178,15 +178,22 @@ def test_cleanup_keeps_held_event_references_then_erases_only_content(configurat
 
 
 def test_cleanup_requires_final_proof_and_preserves_old_active_definition(configuration, real_db):
-    client, base, store, tenant, _ = configuration
+    """Requirements: system completion 19 and 20; REV-87 (protected jobs from before it)."""
+    from keep.configuration.deletion import resume_delete
+
+    client, base, store, tenant, actor = configuration
     preset, _ = create(configuration)
     resource = preset["id"]
     with real_db.transaction() as conn:
         age(conn, resource)
     assert cleanup_configuration(real_db, tenant, "preset", resource)
     assert client.get(base + "/presets/" + resource).status_code == 200
+    # Since REV-87 only a protected job from before it can lack its final fence.
+    pending = seed_protected(real_db, tenant, actor, resource, str(uuid4()))
     store.fail = "final"
-    assert client.delete(base + "/presets/" + resource, headers=headers()).status_code == 503
+    with pytest.raises(Exception) as failure:
+        resume_delete(real_db, store, tenant, pending["id"])
+    assert getattr(failure.value, "code", None) == "recovery_protection_unavailable"
     with real_db.transaction() as conn:
         age(conn, resource)
     assert not cleanup_configuration(real_db, tenant, "preset", resource)
@@ -354,7 +361,8 @@ def test_retired_identity_is_immutable_to_api_and_job_label_scrubbing_is_held(
             "SELECT * FROM configuration_delete_jobs WHERE id=%s", (job["id"],)
         ).fetchone()
         assert remaining["actor_label"] is None
-        assert remaining["final_ack"] is not None
+        # REV-87: an API delete is committed, final without an evidence fence.
+        assert remaining["state"] == "committed" and remaining["final_ack"] is None
 
 
 @pytest.mark.parametrize("table", ["presets", "dashboards"])

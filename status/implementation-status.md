@@ -1,5 +1,965 @@
 # Implementation status
 
+## 2026-12-24 Sign-in cards fit a phone
+
+Frontend #86 merged on 2026-12-24 as `931acf6`, which this repository pins; not deployed. No
+REV number, no migration, no API or contract change. The pin also brings frontend #85, which
+only fixes the Environment column case in `alert-environment.spec.ts`.
+
+The sign-in card stayed 428 px wide and the signed-out card 472 px on narrower windows, so the
+page scrolled sideways. Both now shrink with the window; at 768 px and wider nothing changes.
+
+- Executed on 2026-12-24 on the branch code:
+  - `sign-in.spec.ts` (13) and `theme.spec.ts` (2) in Chrome passed. The new case, both cards at
+    390 and 320 px, fails on the code before the change.
+  - Type check, formatting and the CI check. Smoke S1–S4 on GitHub passed, run `8cb6a2c6`.
+- Not verified: a real phone; phone widths were checked in desktop Chrome.
+
+## 2026-12-24 Sign-in screens without company account wording
+
+Frontend #84 `cc7060c` and design #81 `746bf89` merged on 2026-12-24, and this repository pins
+both; not deployed. No REV number, no migration, no API or contract change: identity
+configuration 1 records the user's decision, and how people sign in is unchanged.
+
+The sign-in page, the signed-out and connection-problem cards and the account menu no longer
+mention the company username, password or account. The "Need help signing in?" control is gone.
+The fields and the sign-in error messages stay as they were.
+
+- Executed on 2026-12-24 on the branch code:
+  - Type check, formatting, design's document check and the CI check of both repositories.
+  - Smoke S1–S4 on GitHub passed, run `89019bb1`.
+- Client guide `sign-in.png` retaken from `/sign-in` at `cc7060c`, and `index.html` rebuilt. The
+  rebuild also brings in the REV-77 guide text that was missing from it.
+- `sign-in.spec.ts`, updated for this change, was first run with the entry above and passed.
+
+## 2026-12-24 Resizable alert table columns
+
+Frontend #83 merged on 2026-12-24 as `976f443`, which this repository pins; not deployed. No
+REV number, no migration, no API or contract change: preset operations 4 already makes column
+widths transient.
+
+Columns in the Feed and on a preset's results page resize by dragging a heading's right edge,
+or with the arrow keys on it. The other columns keep their width, grouped results share the
+widths, and they reset when the page is left or reloaded. The preset editor's preview and the
+dashboard tables don't resize.
+
+- Executed on 2026-12-24 on the branch code:
+  - `column-resize.spec.ts` in Chrome, 2 passed; both fail on the code before the change. Nine
+    related specs, 51 of 52 passed; the failure, the Environment column case in
+    `alert-environment.spec.ts`, fails the same way on `250c903`.
+  - In Chrome with simulated data at 1000, 1400 and 1600 px, light and dark: headings and rows
+    stay aligned, also for viewers and in presets without an Alert column.
+  - Type check, formatting and the CI check. Smoke S1–S4 on GitHub passed, run `7443b67a`.
+- Not verified: touch screens; widths after the next page of results or a live refresh; the
+  full browser suite.
+
+## 2026-12-23 Link an alert to a new incident (REV-90)
+
+Merged on 2026-12-23: design #80 `f303d57`, contracts #31 `2101d2d`, api #55 `bd52c60`,
+frontend #81 `84b343f` and this repository's #124; not deployed. This repository pins design
+`3155846`, contracts `d343e0c` and api `62fc47d`, the branch heads, which the merge commits
+keep valid (pyproject and lock: the api reference and the content hash only), and frontend
+`250c903`, which adds frontend #82 below. Domain keeps contracts `574f5fc`, because only the
+HTTP schemas changed. No migration.
+
+Link to incident also offers New incident: a title that starts as the alert's name, an
+optional description and a severity. An alert that no active incident owns is created and
+linked with `POST /incidents`, as before. An alert that another active incident owns uses the
+new `POST /incidents/move-to-new`, which creates the incident and moves the alert in one
+transaction. After a 409 the typed values stay and the dialog shows the current owner.
+
+- Executed on 2026-12-23 on the branch code:
+  - keep-delivery, against a throwaway PostgreSQL 18: `test_product.py` 11 passed; its two new
+    tests fail on main's API with 405. Auto-resolution, tickets, notes, assistant and
+    retention: 45 passed, 22 skipped (they need Elasticsearch).
+  - keep-api: 698 unit tests and `ruff check` pass. Twelve rounds of each race: no deadlock,
+    5xx or empty incident.
+  - keep-frontend: `link-incident.spec.ts`, `workspace.spec.ts` and `worker-scope.spec.ts` in
+    Chrome, 20 passed. The two regression tests for the review findings (one failed read of the
+    owner blocked the form; a long emoji title could not be sent once edited) fail without
+    their fixes. `npm ci`, `npm run generate` (no diff), `tsc --noEmit` and `prettier --check`
+    pass with the new contracts pin.
+  - A browser against the branch's API with a throwaway PostgreSQL, before those two fixes:
+    create and link, a real 409 with the draft kept, then create and move, 11 of 11 checks.
+  - `verify_documents.py` (REV-01..REV-90), `check_context.py`, `context.py check`,
+    `check_contracts.py` and `verify_boundaries.py` pass; design `check_docs.py` passes.
+  - Smoke S1–S4 on GitHub passed on these pins: run `25144061`.
+- Executed on 2026-12-23 on the merged code, on a real local stack without Kafka, in a narrow
+  window: from the Feed row of a v1 alert in Global, create and link (201), open the incident
+  from the row's chip, then create and move from the same row (201). The Feed showed each new
+  incident within seconds, the first incident kept 0 alerts, both incidents' and the alert's
+  histories agree, and the API logged no warning or 5xx.
+- Frontend #82 `250c903`, found during that check and older than this change: an alert's
+  history read "Added to incident an incident." for every link. It now reads "Added to an
+  incident.", or "Added to an incident by a correlation rule." History entries don't say which
+  incident it was, so the code meant to show its title never ran and is removed. No REV number.
+  Executed on 2026-12-23 on the branch code: the text on two real alerts, the rule text with
+  one response relabelled in the browser, type check, formatting and the CI check; smoke S1–S4
+  on GitHub passed, run `d820b389`.
+- Not verified: a resolve that wins the race against the move; correlation acting on the same
+  alert at the same time; a commit whose response is lost; the full browser suite; the #82 text
+  on an alert that a correlation rule really linked.
+
+## 2026-12-22 Running on the company's infrastructure (REV-89)
+
+Merged on 2026-12-23: design #79 `f9c36e2`, contracts #30 `ab90606`, migrations #26
+`d5d95d5`, frontend #80 `2a7f966`, domain #42 `92b5022`, api #54 `20d50eb`, ingestion #35
+`2b14539`, processor #34 `117b566`, correlation #33 `28689a8`, indexer #38 `959a9aa` and
+this repository's #123; not deployed. This repository pins the branch heads, which the merge
+commits keep valid: design `349e21e`, contracts `10486b8`, migrations `4e93bbd`, domain
+`91bc0bf`, api `5976d44`, ingestion `4ab9dc2`, processor `cb428b9`, correlation `1826023`,
+indexer `09ac4f7` and frontend `3d0764d`. Domain and the frontend keep contracts `574f5fc`,
+because only build tooling changed there. No migration.
+
+Kafka accepts `SASL_PLAINTEXT`. Elasticsearch accepts a user name and password, can run
+without certificate checks and uses the Python 8.x client. ADAPI accepts a company CA file.
+Clock evidence is trusted for 120 seconds, in the services and in Kong. The CEL compile
+limit is a setting. The frontend reads the API address when it starts. A refused setting no
+longer prints the values of the others. The locks move confluent-kafka to 2.15.0,
+elasticsearch to 8.19.3, elastic-transport to 8.19.1, hypothesis to 6.168.3, ruff to 0.15.14
+and next to 16.3.5; builds and CI install Poetry 2.3.2.
+
+- Executed on 2026-12-22 on the branch code:
+  - Throwaway Elasticsearch 8.12.0, 8.15.0 and 9.0.0 with client 8.19.3: indexer
+    compatibility 1, delivery search and rebuild 12 and first activation 21 passed on each;
+    domain compatibility 4 passed and 2 failed (below). On 8.12.0 activation took two runs:
+    one CEL compile timed out while the computer slept, and one role race came from the test
+    script. Before the change, the 9.x client is refused by 8.15.0
+    (`media_type_header_exception`). TLS on all three: a password with the CA answers, a wrong
+    one gets 401, no CA is refused, and checks off answers with a warning.
+  - Throwaway Kafka 4.0.0: `PLAIN` and `SCRAM-SHA-512` over `SASL_PLAINTEXT` list topics and
+    send in a transaction; a wrong password is refused.
+  - Throwaway Kong 3.9.1: evidence 100 seconds old passes and 122 seconds old answers 503;
+    the old plugin answers 503 at 100. `test_kong_policy.py` wrote its evidence to a folder
+    that no longer exists; its path is corrected.
+  - Frontend, one standalone build started with several addresses against stub backends:
+    path, query, cookies, status, a 5 MB body, SSE and a 65-second response pass through; no
+    address answers 404; six unusable addresses answer 500 and are not logged. Mocked browser
+    suite, before the last address fix: 458 passed, 16 skipped, 1 failed (below).
+  - Unit tests: domain 1,142, api 698, ingestion 118, contracts 101, indexer 96, processor
+    55, correlation 8 and migrations 5 passed. Delivery, before the last documentation edits:
+    597 passed and one failed under load (`test_local_assistant_model.py`, which passes
+    alone); its two database-backed files: 20 passed, 1 failed (below).
+  - Smoke S1–S4 on GitHub passed on these pins, with the 8.x client: run `22b66380`.
+- These tests fail the same way on main and are unchanged: domain
+  `test_real_name_breakdown_counts_each_names_own_alerts` and
+  `test_exact_ordered_groups_and_continuations` (they don't expect fields added later),
+  `test_identity_sessions.py::test_new_sign_in_revokes_the_browser_session_it_replaces` (it
+  sends both cookies; Keep refuses the replaced session) and the frontend's
+  `alert-environment.spec.ts` preset column case (it waits for a checkbox that leaves the list).
+- Not verified: the company's Elasticsearch, Kafka, ADAPI and package mirror, image builds,
+  and anything on OpenShift.
+
+## 2026-12-20 Deleting a preset removes the dashboard panels that use it (REV-88)
+
+Merged on 2026-12-20: design #78 `50ae737`, api #53 `25090be`, frontend #78 `8738ee1` and this
+repository's #121 `0588b24`; not deployed. This repository pins design `d12d6b6` and api
+`4bc037c`, the branch heads, which the merge commits keep valid (pyproject and lock: that
+reference and the content hash only), and frontend `f902b12`, which adds frontend #79 below.
+A preset that dashboard panels use could not be deleted (`409
+preset_in_use`). Now the delete dialog lists each dashboard and its panels, and a delete
+that sends `If-References-Match` with the listed set's `reference_revision` removes exactly
+those panels and the preset in one transaction; each dashboard gets a new revision and an
+`updated` activity by the deleting user. A changed set answers `409 references_changed` and
+writes nothing; without the header a used preset is still refused as before. No migration.
+
+- Executed on 2026-12-20 on the branch code:
+  - keep-delivery, against a throwaway PostgreSQL 18 cluster: the four new tests in
+    `test_configuration_deletion.py` and the extended references test fail on main's API
+    (`preset_in_use`, `KeyError: 'panel_title'`) and pass on the branch; with the
+    configuration counts and dashboard panel tests, 56 passed. keep-api `ruff check` passes
+    and its 696 unit tests pass.
+  - keep-frontend: `prettier --check` and `tsc --noEmit` pass; the 13 mocked browser tests
+    in `configuration-history.spec.ts` pass on the branch UI served on 3443, and the six new
+    dialog tests fail on main's UI.
+  - Real local stack, API restarted on the branch code: as local-editor, deleting a used
+    preset from its page through the dialog left its dashboard at revision 2 with only the
+    other panel, a history revision 2 and the preset gone (404).
+  - `verify_documents.py` (REV-01..REV-88), `check_context.py`, `check_contracts.py` and
+    `context.py check` pass; design `check_docs.py` passes. Smoke S1–S4 on GitHub passed.
+- Frontend #79 `f902b12`, found during this work and older than it: on the presets list, a
+  row's ⋯ menu that opened over the next row was covered by that row's link, so choosing an
+  item there opened the next preset instead. A row with an open menu now sits above the rows
+  after it (`.alert-link-row:has(.menu-pop)`, which replaces the Feed rows' own rule). No REV
+  number. Executed on 2026-12-20 on the branch code: the new `ui-cleanup.spec.ts` case fails
+  on the old code, and with the change that file's 6 cases and the 14 cases of
+  `alert-name`, `link-incident` and `redesign` pass (mocked, Chrome); type check, formatting
+  and the CI check pass; smoke S1–S4 on GitHub passed, run `920f7845`.
+- This pin: `context.py check`, `check_context.py` and `verify_documents.py` on a full
+  workspace layout at the pinned revisions, and smoke S1–S4 on GitHub with this branch's
+  content.
+- Not verified for frontend #79: Firefox and Safari.
+
+## 2026-12-20 Find bar floats top right, CEL editor closes brackets and quotes
+
+Merged on 2026-12-20: frontend #75 `d125bab`, frontend #76 `cd666d9` with design #77 `40fe1f9`,
+and frontend #77 `a6e0730`. This repository pins frontend `a6e0730` and design `40fe1f9`. Not
+deployed. No migration, no API change and no new REV number.
+
+- Frontend #75 (test only, REV-86): `v1-fields.spec.ts` "Global quick views … filter on v1
+  severities" now expects pressed quick views to combine with OR, so the failure recorded in the
+  REV-28 entry below is fixed.
+- Frontend #76 with design #77 (REV-28): View alert's find bar floats in the dialog's top-right
+  corner over the JSON instead of opening as a row under the header, so opening it never moves
+  the JSON. The design register's REV-28 row and the verification plan say so.
+- Frontend #77 (user request, no design entry): in every CEL editor (alert filter bar, presets,
+  maintenance, correlation conditions), typing `(`, `[`, `{`, `"` or `'` adds its closer with
+  the caret between them; a closer that is already next is stepped over, Backspace inside an
+  empty pair removes both, and one Ctrl+Z removes a pair. Nothing pairs inside a string, in
+  front of a word, or for a quote after a word.
+
+- Executed on 2026-12-20 on the branch code:
+  - frontend #75: the case passes 3 runs of 3 (mocked, Chrome); smoke S1 to S4 passed, run
+    `2ea6f5c4`;
+  - frontend #76: the updated Ctrl+F case fails on the old code and the three View alert cases
+    pass 3 runs of 3; type check, formatting and the CI check pass; smoke passed, run `c04a616f`;
+  - design #77: `check_docs.py` and the CI check pass;
+  - frontend #77: the new `cel-editor.spec.ts` case fails on the old code, and all 8 cases in
+    that file pass with the change (mocked, Chrome); type check, formatting and the CI check
+    pass; smoke passed, run `0cb16212`;
+  - this pin: `context.py check`, `check_context.py`, `verify_documents.py` and design's
+    `check_docs.py` on a full workspace layout at the pinned revisions, and smoke S1 to S4 on
+    GitHub with this branch's content.
+- Not verified: Firefox and Safari, the live local stack with real alerts, non-US keyboard
+  layouts typed by hand, and anything on OpenShift. At about 420px wide the floating find bar
+  covers the start of the first JSON lines while it is open.
+
+## 2026-12-20 Ctrl+F finds text in View alert (REV-28)
+
+Merged on 2026-12-20: design #76 `f23ff6a` and frontend #74 `26dc8fb`. This repository pins both
+merge commits. Not deployed. While the View alert dialog is open, Ctrl+F (Cmd+F) opens a find
+bar under its header in place of the browser's find. Matches are case-insensitive and literal,
+all highlighted, the current one in solid blue and scrolled into view; Enter and Shift+Enter
+step and wrap. The first Escape closes the bar and the second the dialog. Searching sends no
+request. The user's decision is recorded under REV-28 (no new REV number); no migration and no
+API change.
+
+- Executed on 2026-12-20 on the branch code:
+  - keep-frontend: the new browser test in `v1-fields.spec.ts` fails on the old code and passes
+    with the change, 3 runs of 3, with the two existing View alert tests; type check, formatting
+    and the CI check pass; mocked screenshots in light, dark and at 420px wide match the design;
+  - keep-design: `check_docs.py` and the CI check pass; `context.py check`, `check_context.py`
+    and `verify_documents.py` pass on a full workspace layout;
+  - smoke S1 to S4 passed on GitHub, run `30898e01`.
+- Not verified: Firefox and Safari, the bar on the live local stack with real alerts, and
+  anything on OpenShift. `v1-fields.spec.ts` "Global quick views … filter on v1 severities"
+  fails on the old code too: it predates REV-86 and is being fixed separately.
+
+## 2026-12-20 Presets and dashboards delete without recovery evidence (REV-87)
+
+Open on 2026-12-20: design #75, migrations #25, domain #41, api #52 and the keep-domain pins
+in ingestion #34, processor #33, correlation #32 and indexer #37. This repository pins their
+branch heads and accepts REV-87 in `qualification/verify_documents.py`. Not deployed. Preset
+and dashboard Delete always answered 503 `recovery_not_ready`, because it first wrote an
+intent to an independent recovery-evidence service that no environment has (DEL-05). A delete
+now commits in one PostgreSQL transaction and records a `configuration_delete_jobs` row in the
+new state `committed` (migration 0076). Protected jobs from before keep their gated path.
+Maintenance windows and correlation rules keep the gate. Accepted trade-off: a rollback
+restore brings back presets and dashboards deleted after the restore point.
+
+- Executed on 2026-12-20 on the branch code, against a throwaway PostgreSQL 18 cluster:
+  - keep-delivery: the 7 rewritten tests in `test_configuration_deletion.py` pass, and the
+    main one fails on the old code with `503 recovery_not_ready`; every module that imports
+    the deletion fixtures, plus configuration retention, command retention and correlation
+    deletion, passed with none skipped; `verify_documents.py`, `check_context.py`,
+    `check_contracts.py` and `context.py check` pass;
+  - keep-api unit tests 696 passed; keep-domain unit tests 1118 passed; keep-migrations full
+    suite 59 passed; keep-design `check_docs.py` passes;
+  - an independent verification run reproduced these and probed concurrent deletes,
+    duplicate commands and a delete racing a new dashboard reference;
+  - smoke S1 to S4 passed on GitHub, run `49a6a1ea`.
+- Not verified: Delete in the browser on the local stack (needs the merge, migration 0076
+  locally and a signed-in user), an API rollback with 0076 applied (read in the code only),
+  and anything on OpenShift.
+
+## 2026-12-20 Several quick views at once (REV-86)
+
+Merged on 2026-12-20: design #74 `e64d120` and frontend #73 `2402af8`. This repository pins both
+merge commits and accepts REV-86 in `qualification/verify_documents.py`. Not deployed. On the
+Feed, saved-preset results and the preset editor preview, several quick views can be on at
+once: views of one group (severities, statuses) join with OR, and groups (severity, status,
+Assigned to me) join with AND onto the applied CEL. Pressing a view that is on turns only it
+off, All clears the rest, and each view still counts on its own. No migration and no API
+change.
+
+- Executed on 2026-12-20 on the branch code:
+  - keep-frontend: the two new browser tests in `quick-views.spec.ts` fail on the old code and
+    pass with the change (the file passes, 5 tests); the `ui-cleanup`, `v1-fields`,
+    `workspace`, `grouping` and `preset-settings-tabs` specs passed 56 of 57, and the one
+    failure didn't repeat when `workspace.spec.ts` was rerun alone (30 of 30); type check,
+    formatting and the CI check pass;
+  - keep-design: `check_docs.py` and the CI check pass;
+  - smoke S1 to S4 passed on GitHub, run `b4d8f17b`.
+- Not verified: the full mocked browser suite on the change (a run stalled under memory
+  pressure and was stopped; on the old code it had three failures unrelated to this change),
+  the bar on the live local stack with real alerts, and anything on OpenShift.
+
+## 2026-12-19 View alert shows only the alert's version's fields (REV-28)
+
+Merged on 2026-12-19: design #72 `ac97e13` and frontend #71 `7e3141c`. This repository pins both
+merge commits. Not deployed. The alert detail's View alert modal printed the whole detail
+response, so a v2 alert showed `object` as null and a v1 alert showed `component`, `site`,
+`impact`, `runbook_url` and `name` as null. It now leaves out the source fields the alert's
+schema version does not have; fields both versions have stay. The user's decision is recorded
+under REV-28 (no new REV number).
+
+- Executed on 2026-12-19 on the branch code:
+  - keep-frontend: the two new browser tests in `v1-fields.spec.ts` fail on the old code and
+    pass with the change; the whole file passes (10 tests); type check, formatting and the CI
+    check pass;
+  - keep-design: `check_docs.py` and the CI check pass;
+  - smoke S1 to S4 passed on GitHub, run `a7d52878`.
+- Not verified: the modal on the live local stack (the browser tests use mocked alerts), the
+  rest of the browser suite, and anything on OpenShift.
+
+## 2026-12-19 Alert names only suggest test data (REV-79)
+
+Merged on 2026-12-19: api #50 `dfacaf7` and design #71 `2f01ea2`. This repository pins both
+merge commits. Not deployed. The open entry of the assistant's local problems list (#2): asked for
+an analysis, the assistant called alerts on a demo node demo and test data as a fact. An
+alert lookup whose node, application, component or site holds a word such as test, demo,
+qa, staging, uat or sandbox now carries a note that Keep doesn't record it and the names
+only suggest it; no prompt change, so no other turn's model input changes.
+
+- Executed on 2026-12-19 on the branches:
+  - keep-api: the 307 assistant unit tests and ruff on the changed files pass;
+  - delivery's assistant unit tests against the keep-api branch pass (15);
+  - smoke S1 to S4 passed on GitHub with the keep-api change, run `14da7c19`;
+  - assistant quality harness, `qualification/assistant-learning` (README, results of
+    19 December): the test-data rule by blind labels 8/40 → 39/40 on the four cases that
+    show it; no case that passes today is lower with p < 0.05 or under 8 of 10.
+- Not verified: the model of the private network, and a live turn on the local stack before
+  the merge.
+
+## 2026-12-18 What the assistant remembers: alert values and Hebrew joined letters (REV-83)
+
+Merged on 2026-12-18: api #49 `dcc3776` and design #70 `9f84af0`. This repository pins both
+merge commits. Not deployed. A run of every part of the assistant quality
+harness on keep-api `25dc951` left two requests cases at 3 of 5: a Hebrew word saved with
+its joined "that" (שפרוד for פרוד), and the request for an alert's severity saved as a note.
+`remember` now asks the model once about a Hebrew word that may start with a joined letter,
+and refuses a note, meaning or detail that leaves the value to an alert or a result, as the
+small check reads it, or that repeats a refused request for a choice (user decision: block
+such notes).
+
+- Executed on 2026-12-18 on the branches:
+  - keep-api: the 304 assistant unit tests and `ruff check src tests` pass; the five new tests
+    fail on `25dc951`;
+  - delivery's assistant unit tests against the keep-api branch pass (14);
+  - smoke S1 to S4 passed on GitHub with the keep-api change, run `35a6528f`;
+  - assistant quality harness, `qualification/assistant-learning` (README, results of
+    18 December): requests holds on the fix, 254/255 right against 241/265, no case lower;
+    the five cases that missed 24/45 → 35/35.
+- Not verified: keep-api's and delivery's full unit suites on this computer (low memory; CI
+  runs them), the limits cases beyond the five memory ones, and the model of the private
+  network.
+- Known: `memory-forget-all` of limits is still right in only 3 of 5 runs, and the facts cases
+  of limits stay below 4 of 5; neither is reached by this change.
+
+## 2026-12-18 The assistant's search says what holds for all its matches (REV-79)
+
+Merged on 2026-12-18: domain #39 `2e62802`, api #48 `25dc951`, design #69 `acb5724`, and the
+keep-domain pins ingestion #32 `fa64210`, processor #31 `b3f1fa9`, correlation #30 `ad07326`
+and indexer #35 `b2b8191`. This repository pins their branch heads and the design merge. Not
+deployed. Two entries of the assistant's problems list: it joined separate counts into one
+claim, and it said what held for every match after reading 20 rows. A search whose rows leave
+matches out now says how many and breaks every match down by alert name, from one exact count
+in keep-domain's count reader; the breakdown is left out when it could be wrong.
+
+- Executed on 2026-12-18 on the branches:
+  - keep-domain: unit suite (1108) passes; the new compatibility test passes against the local
+    stack's Elasticsearch;
+  - keep-api: unit suite (684) passes; the new test fails on the old code and without the
+    review's three fixes;
+  - smoke S1 to S4 passed on GitHub with both changes, run `1566537c`;
+  - assistant quality harness, `qualification/assistant-learning` (README, results of
+    18 December): the two reproduced entries 0/5 → 5/5 and 0/5 → 6/10, the other three facts
+    cases no lower, five other cases 25/25.
+- Not verified: latency of the added count on production-size data, the 15 chat and memory
+  cases of the harness, and anything on OpenShift.
+- Known: in the second entry's case four of ten answers still call a node a demo node as a
+  fact, which the old code said as an impression, so that case stays below 4 of 5.
+
+## 2026-12-18 UI work reads keep-frontend's DESIGN.md and PRODUCT.md
+
+Merged on 2026-12-18: design #68 `2985fd5` and frontend #70 `9d8a7dd`. This repository pins
+both merges. The `ui-appearance` and `ui-behavior` topics now include keep-frontend's
+`DESIGN.md` and `PRODUCT.md` in full, and keep-frontend's AGENTS.md sends an agent to them
+before any change or mock of what users see. Two mocks on 2026-12-15 and 2026-12-16 did not
+look like Keep. Their stylesheet address was the cause, but nothing a teammate's agent reads
+pointed to the design files either. Documents only: nothing to deploy.
+
+- Executed on 2026-12-18 on the branches:
+  - document and context checks pass, and the `appearance-only` and `dashboard-counts`
+    routing cases fail when either file is taken out of the UI topics;
+  - UI plans grow by about 56 KB: `ui-appearance` from 14 to 70 KB, `ui-behavior` from 46
+    to 102 KB.
+- Not verified: no agent has built a mock with the new pointers yet.
+## 2026-12-18 A runbook for fixing what the assistant reviewer lists (REV-82)
+
+Merged on 2026-12-18: delivery #105 `69bfb4e` and design #67 `6ebd014`. This repository pins
+the design merge. A coding agent that gets the photo of the assistant's problems list and is
+asked to fix it now finds `docs/runbooks/assistant-problems.md` through the `assistant` topic.
+Documents only: nothing to deploy.
+
+- Executed on 2026-12-18 on the branches:
+  - document and context checks pass, with a new routing case for the request;
+  - in a read-only trial a fresh agent found the runbook by itself and followed it with two
+    real entries. The gaps that it found in the text were fixed before the merge.
+- Not verified: the trial got the photo's content as text and wasn't repeated after the
+  corrections, and nobody has followed the runbook to a finished fix yet.
+## 2026-12-17 The assistant header's buttons stay on screen on a phone (REV-79)
+
+Merged on 2026-12-17: frontend #69 `c6ff412`. This repository pins that merge. Not deployed. On a
+phone the panel is narrower than 392px, and its header pushed the close button past the edge of
+the screen, in "Your chats" and "What I know about you" entirely. The access chip now goes
+under the title and a long title wraps. No spec change.
+
+- Executed on 2026-12-17 on the branch code:
+  - keep-frontend: the new browser test, at 390px and 320px in the three views with "Admin
+    access", fails on the old code and passes with the fix; the header's positions on a 1280px
+    screen are the same before and after; type check, formatting and the CI build pass;
+  - screenshots were checked at 390px and 320px;
+  - smoke S1 to S4 passed on GitHub, run `d32e4197`;
+  - document and context checks pass.
+- Not verified: a real phone, the rest of the browser suite, and anything on OpenShift.
+- Known: at 320px "What I know about you" wraps to five lines.
+
+## 2026-12-17 The assistant's copy button shows on hover (REV-79)
+
+Merged on 2026-12-17: design #66 `9eaf592` and frontend #68 `8e9c6dc`. This repository pins
+both merges. Not deployed. The "Copy message" button shows only while the pointer is on its
+message's row or the keyboard is on the button, and always on touch screens, which can't
+hover. One style rule changed.
+
+- Executed on 2026-12-17 on the branch code:
+  - keep-frontend: the copy browser test, now with the hover checks, fails on the old styles
+    and passes with the new rule, with mocked answers; type check, formatting and the CI build
+    pass;
+  - screenshots were checked in the light and dark themes and on an emulated 390px touch
+    screen, where the button stays visible;
+  - smoke S1 to S4 passed on GitHub, run `a7dc6b86`;
+  - document and context checks pass.
+- Not verified: a real touch device, the full browser suite, a chat with a real model, and
+  anything on OpenShift.
+
+## 2026-12-17 The assistant names new chats, and the open chat shows its name (REV-84)
+
+Merged on 2026-12-17: design #65 `b01aea1`, api #47 `8ebd56d`, frontend #67 `7bca83b` and
+delivery #100 `c740247`. This repository pins the heads of the first three. Not deployed. The
+first message of a chat starts one small model call beside the answer, which names the chat.
+It reads that message, the screen's label and the number of selected alerts. A name the user
+gave always wins, and without a name in 10 seconds the chat keeps its first message as its
+name. The panel shows the name on a line under its header. No migration.
+
+- Executed on 2026-12-17 on the branch code, PostgreSQL tests on a throwaway PostgreSQL:
+  - [names from a real model](../qualification/assistant-learning/README.md), Claude Haiku
+    5.5, five runs a message: 114 of 115 names are right, each message in at least 4 of 5
+    runs. The first round found that "hi" was named after the screen, and the prompt changed;
+  - here: the 80 tests of `test_assistant_core.py` and `test_assistant_learning.py` pass, before
+    that last change of the prompt; the new one fails on the old code;
+  - keep-api: all 682 unit tests pass in its CI; the new ones fail on the old code;
+  - keep-frontend: the 80 assistant browser tests pass with mocked answers, and the new one
+    fails on the old code; type check and formatting pass. Screenshots were checked in the
+    light theme, and in the dark theme with a long name;
+  - smoke S1 to S4 passed on GitHub with the new pins, run `245829e1`;
+  - document, contract and boundary checks pass in this repository's CI, and the context check
+    on the merged code.
+- The last round asked the judge only about names it hadn't judged before.
+- Not verified: a real model naming a chat in the running panel, any other model, the one of
+  the private network included, and anything on OpenShift.
+- Known: a chat that starts with a greeting is called "Greeting" until its user renames it,
+  because later messages don't change a name.
+
+## 2026-12-17 Messages sent to the assistant can be copied (REV-79)
+
+Merged on 2026-12-17: design #64 `2198e49` and frontend #66 `11ca5fb`. This repository pins
+both merges. Not deployed. Every message the user sent in the assistant panel has a "Copy
+message" button beside it, one that was not sent included. It copies only what the user
+wrote, shows a tick for two seconds and says so when the browser refuses. Nothing is sent to
+Keep.
+
+- Executed on 2026-12-17 on the branch code:
+  - keep-frontend: the new browser test fails on the old code and passes with the change, and
+    15 assistant browser tests that involve sent messages pass, all with mocked answers; type
+    check, formatting and the CI build pass;
+  - smoke S1 to S4 passed on GitHub, run `51d2067a`, and again with the new pins, run
+    `6c59fb6e`;
+  - document, context, contract and boundary checks pass.
+- A screenshot of the panel was checked in the light theme only.
+- Not verified: the dark theme, narrow screens and touch devices, the full browser suite, a
+  chat with a real model, and anything on OpenShift.
+
+## 2026-12-16 The assistant no longer says that nothing else is saved (REV-82, REV-83)
+
+Merged on 2026-12-16: api #46 `2c0de90`, design #63 `b79c9e2` and delivery #97 `6770df9`. This
+repository pins the heads of the first two. Not deployed. Asked to forget everything, the
+assistant now names "Clear everything" under "What I know about you" and doesn't claim that
+nothing else is saved. The model learns how many saved words the message doesn't hold, and the
+result of `forget` says how many things stay saved.
+
+- Executed on 2026-12-16 on the branch code:
+  - [quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
+    5.5, five runs a case: the two cases that show the fault are right in 10 of 10 runs (0 of
+    10 before), and the eleven others in 55 of 55 (54 of 55 before);
+  - keep-api: all 674 unit tests pass in its CI; the new one fails on the old code;
+  - smoke S1 to S4 passed on GitHub with the new pins, run `46aff427`;
+  - document and context checks pass.
+- Not verified: any other model, the one of the private network included, and anything on
+  OpenShift.
+
+## 2026-12-16 The assistant says where to delete or rename a chat (REV-84)
+
+Merged on 2026-12-16: api #45 `ea63256` and delivery #96 `0f6455d`. Not deployed. Asked to
+delete or rename a chat, the assistant now says that it can't and names the chat's ⋯ menu under
+"Your chats" in its panel, also to users with view access. It still has no tool for either.
+Only its prompt changed.
+
+- Executed on 2026-12-16 on the branch code:
+  - [quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
+    5.5, five runs a case: the 10 chat requests are right in 49 of 50 runs (0 of 50 before),
+    and deleting an alert, a dashboard or a preset, creating an API key, "forget what you know
+    about me" and renaming an incident are no worse. The 41 requests to remember or forget
+    hold on the new prompt;
+  - keep-api: all 673 unit tests pass in its CI; the new one fails on the old prompt;
+  - smoke S1 to S4 passed on GitHub, run `db44221a`;
+  - document and context checks pass.
+- Not verified: any other model, the one of the private network included, and anything on
+  OpenShift.
+- Known and not changed there: asked to forget everything, the assistant often forgets only the
+  one note it sees and says that nothing else was saved. The section above has the fix.
+
+## 2026-12-16 Users rename and delete their chats (REV-84)
+
+Merged on 2026-12-16: design #62 `f0a3e23`, migrations #23 `8cb4f17` (README only),
+contracts #28 `8a8dd14`, api #44 `ed09e09` and frontend #65 `e7900ec`. This repository
+pins their heads, except migrations, where only the README changed. Not deployed. Each chat
+in "Your chats" has a menu with Rename and Delete chat. Deleting is permanent and removes
+the chat's messages, change cards and review mark; approved changes, their history and what
+Keep knows about the user stay. It is refused while a change of the chat is being applied.
+No migration.
+
+- Executed on 2026-12-16 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
+  - here: the 112 tests of `test_assistant_*.py` pass; the approve and delete race test fails
+    without the lock on the cards;
+  - keep-api: 671 unit tests pass; keep-contracts: 73 tests pass;
+  - keep-frontend: the 88 assistant and alert table browser tests pass; type check and
+    formatting pass;
+  - smoke S1 to S4 on GitHub passed with the pins moved and everything else from `main`
+    (run `abee5f3e-b14d-462c-aab5-7d2db2be4b0f`);
+  - document, context, contract and boundary checks pass.
+- A walk-through in Chrome against the real API with a scripted model, in light, dark and at
+  a phone's width, on the first version of the panel. An independent verification and two
+  review rounds then found narrow problems in the panel and none in the API; all are fixed.
+- Not verified: the walk-through again on the final panel, and anything on OpenShift.
+- Known and not changed: names made only of blank-looking letters are accepted, a joined
+  emoji is saved as two, and the name box stops at 30 emoji although 60 are allowed.
+
+## 2026-12-16 A pressed button teaches only its label (REV-83)
+
+Merged on 2026-12-16: design #61 `78d3929`, api #43 `d1bb407` and delivery #94 `c47b432`.
+Not deployed. The review service's habits call took
+the hidden text of a suggested reply as the user's own words; now such a message counts as
+its button's label, and only buttons offered before the message count. No migration.
+
+- Executed on 2026-12-16 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
+  - `test_a_pressed_button_teaches_only_its_label` fails on api `0c82727`, where
+    "“my services”: evil-db" is learned, and passes on the branch;
+  - keep-api: 676 tests pass and 11 are skipped; here: the 119 tests of the assistant pass;
+  - smoke S1 to S4 on GitHub passed with both changes, before the pins were moved
+    (run `f6c05573-eb37-4d68-bd96-8adb2af522e0`);
+  - document and context checks pass.
+- Not verified: a real model, and anything on OpenShift.
+- Known and not changed: the problems call still reads the hidden text as the user's message,
+  next to the button with its label; and `remember` also counts a button that was offered
+  after the user typed the same words.
+
+## 2026-12-16 The assistant remembers anything the user asks for (REV-83)
+
+Merged on 2026-12-16: design #60 `1c52e93`, migrations #22 `24192b0`, api #42 `0c82727`,
+frontend #64 `c37985f` and delivery #93 `50324a8`. Not deployed. A user can ask the
+assistant to keep a note in their
+own words ("call me lassie from now on"); it is listed under "Other things you asked me to
+remember" and read in every later chat. What `remember` saves must come from the user, and
+Keep's code checks that. Migration 0074. This repository pins the heads of the merged
+migrations and frontend branches.
+
+- Executed on 2026-12-15 and 16 on the branch code, PostgreSQL tests on a throwaway
+  PostgreSQL 18:
+  - keep-migrations: 57 tests pass, among them 0074 on a database with 0073's data;
+  - keep-api: 676 tests pass;
+  - here: the 72 tests of `test_assistant_learning.py` and `test_assistant_core.py` pass;
+  - keep-frontend: type check and formatting pass;
+  - document, context, contract and boundary checks pass.
+- [Quality with a real model](../qualification/assistant-learning/README.md), Claude Haiku
+  5.5, five runs a case: no text of an alert saved in 255 runs of the last two rounds (8 of
+  155 before), and "call me lassie" saved 5/5 (0/5 before). Every one of the 41 cases is
+  right in at least four of its last five runs: 13 on the last version, the other 28 on the
+  one before it.
+- An independent reviewer found 8 problems and an independent verification 4 more that were
+  worth fixing; all 12 are fixed.
+- Not verified:
+  - the browser test of the list and its look at a phone's width, in light and dark: the
+    laptop had about 2 GB of memory free;
+  - any other model, the one of the private network included, and all 41 cases together on
+    the final code;
+  - anything on OpenShift, the rollback steps of the runbook included, which were only run on
+    the throwaway database.
+
+## 2026-12-15 The assistant lists its problems and learns each user (REV-82)
+
+One always-running service, `python -m keep.assistant.review` from the Product API image,
+goes over finished assistant chats. It lists what the assistant got wrong for global super
+admins (Administration, Assistant, with Picture view for photographing) and learns how each
+user works. Users see and remove what is known about them in the panel, and the assistant
+remembers, changes or forgets something only when they ask for it. Migration 0073, its own
+database role, login and deployment. Merged on 2026-12-15: design #59 `a040648`, migrations
+#21 `1af1670`, domain #38 `49b0b48`, api #41 `a17d9f0`, contracts #27 `fb72d0c`, frontend #63
+`06972c1` and delivery #91 `344d932`; ingestion #31 `ad0eb9b`, processor #30 `4d5d44b`,
+correlation #29 `38fdfd1` and indexer #34 `bbaf3a0` only re-pin keep-domain. This repository
+pins the merge commits, and keep-domain and keep-contracts at the revisions their consumers
+pin. Not deployed.
+
+- Executed on 2026-12-15 on the branch code, PostgreSQL tests on a throwaway PostgreSQL 18:
+  - keep-migrations: 56 tests pass; 0073 also runs on an empty database, and a missing role
+    stops it with a message.
+  - keep-domain: 1101 unit tests pass; five native CEL tests passed only when run alone,
+    because the laptop was loaded.
+  - keep-api: 643 unit tests pass.
+  - keep-delivery: 593 unit tests pass and 63 are skipped; 65 PostgreSQL tests pass
+    (`test_assistant_learning.py`, `test_assistant_core.py`). `check_contracts.py`,
+    `verify_documents.py`, `check_context.py` and the boundary check on the branch's sources
+    pass.
+  - keep-frontend: `assistant-problems`, `assistant-panel`, `navigation-session` and `theme`
+    specs pass (40 tests); type check and Prettier are clean.
+- Quality with a real model (A15): Claude Haiku 5.5 as the assistant, Claude Sonnet 5.5 as
+  the judge, 30 + 15 + 20 made-up cases, three repeats. Planted problems found 54 of 60
+  (held out of tuning: 11 of 12), none reported in the clean chats, every repeat matched to
+  its entry, no name in an entry. Planted habits found 29 of 30, none invented. Explicit
+  requests saved 29 of 30, nothing saved without one. The judge agrees with 30 of 30 labels,
+  which the coding agent wrote. It took three rounds of prompt changes; raw results are in
+  [`qualification/assistant-learning`](../qualification/assistant-learning/README.md).
+- Journey in the real UI, on a side stack (API, review service, UI, PostgreSQL and the fake
+  model, without Kafka, Elasticsearch and Redis): two people's chats were reviewed by
+  themselves 15 minutes after the last message; the page showed one problem with 3 times and
+  2 users; "my services" was learned from 2 chats; "remember" showed its receipt with Undo;
+  a person who isn't a super admin got 403; a problem marked fixed came back after the next
+  chat that showed it.
+- Smoke on GitHub with every REV-82 pin, run `1522b5bf-5aef-4a29-a772-356b0efd3927`
+  ([job](https://github.com/keep-alert-operations/keep-delivery/actions/runs/49617126143)):
+  S1 to S4 pass, `stack_includes_change: yes`. The merge commits hold exactly the files it
+  tested.
+- Two independent reviewers found 16 problems: 13 were fixed, 2 in part and 1 was left. An
+  independent verification of A1 to A17 then found two unmet criteria, fixed since: names
+  made of ordinary words ("web-server-01") reached the list, and a long model name made
+  Picture view scroll. Known limits are in assistant specification sections 13 to 15.
+- Not verified:
+  - the open-source model in the private network: run the same evaluation there before the
+    first start;
+  - the full local Docker stack, because the laptop had 3.9 GB free and the stack needs
+    about 7.5 GB;
+  - building the Product API image (Docker wasn't running), and everything on OpenShift: the
+    template is checked only as rendered.
+
+## 2026-12-12 Assistant: an answered answer keeps no reply choices (REV-79)
+
+The user reported that an answer's suggested replies stayed selectable after they picked
+one. Replies now answer only the latest question. An answer that a user message
+follows, from a picked reply or a typed message, keeps no reply list, also in a chat
+reopened from history. Its Show in Feed and Open links stay, and a send the server never
+stored brings the list back. This is a user-requested correction of the REV-79 panel,
+with no new REV and no spec change. `DESIGN.md` records the rule next to the choice
+list. Merged as frontend #61 `6880964`, and this repository pins that merge commit.
+Nothing else lies between the previous frontend pin and this one.
+
+- Mocked browser tests, 2026-12-12, against the local stack's `next dev` on 3443, which
+  served the keep-frontend main checkout with the change applied temporarily, temporary
+  config, one worker, Chrome:
+  - "replies are one list of choices that goes once one is chosen" (rewritten; it used
+    to assert that the replies were enabled again after the turn) and "a reopened chat
+    keeps replies only on the unanswered answer" (new) fail on frontend main `dd8cb8d`
+    (`Expected: 0, Received: 1` and `Expected: 1, Received: 2`) and pass with the change.
+- keep-frontend type check and Prettier: clean. CI `verify` passed on the pull request
+  and on the push.
+- Smoke S1–S4 on GitHub: passed (run 2f03de2f), `stack_includes_change: yes` for
+  keep-frontend.
+- Not run: the other mocked assistant specs and the full frontend browser suite, because
+  the laptop had 2.1 GB free, and the change on real chats in the local stack (sign-in
+  needed).
+
+## 2026-12-12 Assistant: Up and Down recall sent messages in the composer (REV-79)
+
+The user asked that the assistant's message box use the keyboard arrows to walk the
+chat's prompt history, as in the Claude UI. Up recalls the messages the user sent in the
+open chat, newest first, and Down walks back to the draft being typed. The caret moves
+first: a key recalls only at the start (Up) or end (Down) of the box, or on a recalled
+message left unedited, so a long or multi-line draft is crossed before anything is
+recalled. A recalled message is sent, edited or not, as a new message; a new chat has
+no history and nothing goes to local storage. Merged as frontend #60 `dd8cb8d` and
+design #58 `00287ae` (spec section 2, verification item 28, a later user decision under
+REV-79, so no new REV); this repository pins those merge commits. Nothing else lies
+between the previous pins and these.
+
+- Mocked browser tests, 2026-12-12, against the local stack's `next dev` on 3443, which
+  serves the keep-frontend checkout that held the change, temporary config, one worker,
+  Chrome:
+  - The new test "Up and Down recall the messages sent in the chat" fails on frontend
+    main `1303c26` (the second Up leaves the typed draft in the box) and passes with the
+    change.
+  - `assistant-panel`, `assistant-history`, `assistant-results` and
+    `assistant-selection`: 69 passed.
+- keep-frontend type check and Prettier: clean. Design `check_docs.py`: passed. CI
+  `verify` passed on both pull requests.
+- Smoke S1–S4 on GitHub: passed (run 0c80c5ea), `stack_includes_change: yes` for
+  keep-frontend.
+- Not run: the full frontend browser suite, and the arrows on real chats in the local
+  stack (sign-in needed).
+
+## 2026-12-12 Assistant: rows show the approved values at once (REV-80)
+
+The assistant applies an approved change one alert at a time, and search trails each
+commit by about a second, so the alert list still showed the last alerts with their old
+values after the card said applied. The user's decision: rows show the approved values at
+once. In the Feed, preset results and their groups, a row that search returns at an older
+revision than the approve answer gave shows the status and owner its applied item set;
+an approval also counts as the user's own command, so the live refresh after it waits
+250 ms. Matching, order, counts and dashboard panels still follow search. Merged as
+frontend #59 `1303c26` and design #57 `264bb1b` (spec section 6, a later decision under
+REV-80); this repository pins those merge commits. The pins also bring in frontend #57
+(reply choice list) and #58 and design #56 (a cancelled card keeps its preview), merged
+earlier the same day; this entry does not hold their evidence.
+
+- Mocked browser tests, 2026-12-12, against the local stack's `next dev` on 3443 with the
+  change applied temporarily to its keep-frontend checkout (tree equal to frontend main
+  `7ab5682`; removed afterwards), temporary config, one worker, Chrome:
+  - The four new tests fail without the change (rows stay Firing and Unassigned; the Feed
+    reads 5 times where 6 are expected) and pass with it.
+  - `assistant-selection` and `assistant-results`: 46 passed. `assistant-panel`,
+    `assistant-history`, `live-coalescer`, `live-stream` and `live-workspace-recovery`: 47
+    passed before the new refresh test was added; that test and the existing
+    own-command refresh test then passed.
+- keep-frontend type check and Prettier: clean. Design `check_docs.py`: passed. CI
+  `verify` passed on both pull requests.
+- Real model, 2026-12-12, on the local stack with Claude Haiku 5.5 (as Local
+  Administrator in Global, Firing quick view): "Resolve them" on 6 selected local demo
+  alerts, then Approve. The last 2 rows showed Resolved in the same render as the applied
+  card, 160 ms after the approve answer, while search stood at 481 of 483 and still
+  returned them as firing; search caught up about 3 s later and they left the view. Undo
+  put all 6 back to firing with no owner (their history keeps both changes).
+- Smoke S1–S4 on GitHub: passed (run a14bed8c, and run 305d1f14 on the final content),
+  `stack_includes_change: yes` for keep-frontend.
+- Not run: the full frontend browser suite.
+
+## 2026-12-11 Assistant: a new message cancels the waiting change (REV-81)
+
+When the user writes again in an assistant chat, keep-api cancels the chat's change cards
+still waiting for approval, in the transaction that stores the message, so only the newer
+card can be approved. The panel shrinks such a card to one line with Prepare it again.
+Branch `fix/assistant-cancel-on-new-message` in keep-design, keep-api, keep-frontend and
+this repository; not merged. This repository pins the branch heads: design `72644de`,
+api `b963ee7` and frontend `553eda9`. The lock changes only the keep-api revision. The
+pins also bring in what main merged since the last pins (design #53 and #54, api #39,
+frontend #52 and #53).
+
+- Executed on 2026-12-11 in the main checkouts on that branch:
+  - keep-api unit tests: 521 passed (two earlier runs had count-batch failures with about
+    1 GB of memory free; that file passed alone); ruff clean.
+  - The four assistant integration files on a throwaway PostgreSQL 18: 69 passed. Three of
+    the four new tests fail against keep-api main; the fourth checks what must not change.
+  - This repository's assistant unit tests: 10 passed, with the user's
+    `KEEP_LOCAL_ASSISTANT_*` variables removed from the shell.
+  - `check_docs.py`, `verify_documents.py` and `check_context.py`: passed. keep-frontend
+    type check and Prettier: clean.
+  - Independent review: no defects. Independent verification: two minor findings, fixed
+    (a `turn` event over 60 KiB now asks the client to reread the chat; the one-line card
+    hides the 409 of an Approve that lost the race). After the fixes: 135 keep-api
+    assistant unit tests and 36 `test_assistant_core.py` cases passed.
+  - Smoke S1–S4 on GitHub: passed before the review fixes (run a157e4d9) and after them
+    (run 93da4148), `stack_includes_change: yes` for keep-api, keep-frontend and this
+    repository. One run in between (6dd43360) was blocked: the runner's private ingestion
+    could not bind port 58444, which was already in use.
+- Mocked browser tests, 2026-12-12, run against the local stack's `next dev` on 3443 (the
+  same keep-frontend checkout on this branch, with another session's uncommitted table CSS)
+  through a temporary config, one worker, Chrome: `assistant-panel`, `assistant-history`,
+  `assistant-results` and `assistant-selection` specs, 61 of 62 passed, the two new tests
+  included. The failure, REV-80's "alerts leave the selection once the index caught up",
+  failed 2 of 8 runs, alternating between its Feed and preset variants; it sends one
+  message with no waiting card, where this change's panel code does nothing. Not rerun on
+  a fresh server from main.
+- Real model, 2026-12-12, on the local stack with Claude Haiku 5.5 after restarting only its
+  Product API on this branch (as Local Administrator in Local Demo, browser pane):
+  - A correlation rule "REV-81 check" within 10 minutes, then "Change the time to be within
+    20 minutes instead of 10." → the 10-minute card turned into the one-line cancelled card
+    as soon as the message was stored, and the new card showed 20 minutes with Approve.
+    The chat read back the old card `cancelled` with `cancelled_by_message: true` and one
+    waiting card; approving the old card through the API answered 409
+    `proposal_not_pending` and created no rule. Reopened from history after a reload, the
+    chat looked the same.
+  - A note "REV-81 check" for 2 ticked alerts, then "yes, do it" → the card was cancelled
+    and the model prepared a fresh card for the same 2 alerts with the same note.
+  - Nothing was approved; both test chats and their waiting cards stay (cards expire after
+    60 minutes). The Feed's search answered 503 `cel_unavailable` (the 1 s compiler
+    deadline) while another session ran browser tests, and recovered when they ended.
+- Later the same day, before merging, the user found that Prepare it again still left two
+  cards waiting. The user's rule: a chat has one card waiting, so storing a new waiting card
+  (Prepare it again, or a turn's reply) replaces the chat's other waiting cards, the one it
+  was built from included. The reason becomes `cancelled_by` (`message` or `newer_change`;
+  `cancelled_by_message: true` above reads as `message`). Merged on 2026-12-12 as design
+  #55 `d6c97c5`, api #40 `1c6f1aa` and frontend #55 `4b552a7` (heads `0c58071`, `72be8b0`
+  and `c8ed685`); this repository pins those merge commits (the lock changes only the
+  keep-api revision). Executed on 2026-12-12 in the main checkouts:
+  - keep-api assistant unit tests: 138 passed; ruff clean.
+  - The four assistant integration files on a throwaway PostgreSQL 18: 72 passed. Against
+    api `b963ee7` the three new replacement tests and REV-79's
+    `test_prepare_again_uses_current_state` fail; the fourth new test checks what must not
+    change (approving, expired and other chats' cards, Undo). REV-80's
+    `test_selected_alerts_are_assigned_after_approval` approved the card it had prepared
+    again from; it now approves the new card and checks that the old one answers 409.
+  - Mocked browser tests on the stack's `next dev` on 3443, as above: 64 passed. The three
+    new or extended cases and the reopened-chat case fail with the panel files of
+    `553eda9`.
+  - Independent review: no defects. Smoke S1–S4 on GitHub: passed (runs f32351fe and
+    35596686, `stack_includes_change: yes` for keep-api, keep-frontend and this repository).
+  - Real model (Haiku 5.5, the stack's Product API restarted on this branch): rule "REV-81
+    replace check" within 10 minutes, then "20 minutes instead of 10", then Prepare it
+    again on the cancelled 10-minute card → a new 10-minute card with Approve, and the
+    20-minute card became "Replaced by a newer change · nothing changed." with Prepare it
+    again: one Approve in the chat. The chat read back `cancelled`/`message`,
+    `cancelled`/`newer_change` and one `pending` card; approving the replaced card through
+    the API answered 409 `proposal_not_pending`; no rule was created. Reopened from history
+    it looked the same. Nothing was approved; the waiting card expires after 60 minutes.
+
+## 2026-12-10 Assistant: the selected alerts (REV-80)
+
+The alerts ticked in the Feed or in a preset's results go with each assistant message,
+so "assign them to me" prepares a change for them. After an approval or an Undo they
+stay selected with their current revisions while they still match the list. Merged as
+design #53, contracts #26, api #38, frontend #52 and delivery #79. Delivery pins the
+heads of those branches, which the merge commits keep.
+
+- Executed on 2026-12-10 in worktrees with the change:
+  - keep-api unit tests: 512 passed and two native-CEL deadline failures, which passed
+    when run alone. After main was merged and the review fix made,
+    `test_assistant_selection.py` and `test_assistant_core.py`: 89 passed.
+  - `test_local_assistant_model.py`, `test_assistant_core.py`,
+    `test_assistant_configuration.py` and `test_assistant_incidents.py` on a throwaway
+    PostgreSQL 18: 72 of 73 passed. Approving a resolve got a 503 when an insert passed
+    the 4-second statement timeout during a checkpoint; it passed on rerun with no lock
+    waits logged. After the review fix, 15 selected `test_assistant_core.py` cases passed.
+  - `check_contracts.py`, `context.py check`, `check_context.py`, `verify_documents.py`
+    and design `check_docs.py`: passed.
+  - Independent review: two low findings, both confirmed and fixed (approve also answers
+    the revisions of the card's own alerts; two browser tests now hold a final answer).
+  - Mocked browser tests: the new `assistant-selection.spec.ts` (19 tests), the three
+    existing assistant specs and `alert-drag-select.spec.ts` passed 61 of 61. Typecheck
+    and Prettier: clean.
+  - Running app, API and UI from the worktrees beside the local stack, Claude Haiku 5.5,
+    as `local-editor` in Local Demo. Five prompts, three runs each: 15 of 15 as expected
+    (assign the 3 selected; only the critical ones of 5; nothing selected asks; a
+    described search ignores the selection; notes and history of the selected).
+  - Same setup: a bulk action right after the approval answered 200 after an assignment,
+    after linking to a new incident, after resolving every alert of that incident, and
+    after Undo.
+  - Same setup: resolved alerts leaving a firing-only list depend on how far search is
+    behind. Once search needed 30.0 s, which passed the panel's 30 s limit, and the two
+    alerts were still selected after 40 s. Once it needed 18.9 s and they left after
+    23.7 s. The machine had 2 to 3 GB of memory free.
+  - Independent verification on the same code: the 89 keep-api tests and all 32
+    `test_assistant_core.py` cases passed. It found one minor bug, now fixed: with a
+    filter that ends in a `//` comment, alerts that left the list stayed selected. The
+    real CEL compiler refuses the old search text and accepts the new one, and a test
+    without a browser covers it.
+  - CI on the pinned heads: keep-api 516 passed; keep-frontend type check and production
+    build passed; this repository 487 passed, 62 skipped.
+- Not run: the browser tests after that fix, because less than 3 GB of memory was free,
+  and the smoke baseline, skipped at the user's request.
+
+## 2026-12-10 Assistant: Undo needs no approval (REV-79)
+
+The user decided that pressing Undo in the assistant should not ask for approval.
+keep-api stores the inverse proposal already `approving`, and the panel finishes it
+with the approve route at once. An item someone changed since is not replaced and
+says who changed it; Prepare again still previews and asks. Merged as design #52,
+api #36, frontend #51 and delivery #77. Delivery now pins the merge commits: design
+`cdecde4`, api `786e1db` and frontend `aedd47a`. The api and design pins also bring in
+the empty last reply fix (api #35, design #51) and its correction (api #37): with an
+Anthropic model, a malformed reply after some text ended the turn as answered. This
+repository's `test_local_assistant_model.py` found it when the pin first moved. The
+lock changes only the keep-api revision.
+
+- Executed on 2026-12-10 on the main checkouts with the change:
+  - keep-api fast check (`ruff check src tests`, `pytest tests/unit -m "not
+    integration and not compatibility"`): clean, 475 passed.
+  - `test_assistant_core.py`, `test_assistant_configuration.py` and
+    `test_assistant_incidents.py` on a throwaway PostgreSQL 18: 55 of 56 passed. The
+    maintenance create, edit and undo test hit the 1-second CEL compile limit
+    (1,017 ms) before reaching Undo, and passed on rerun.
+  - Frontend Prettier and typecheck: clean. The three mocked assistant specs passed
+    40 of 40 against the local dev server.
+  - Local stack, API restarted with the change and Claude Haiku 5.5, as
+    `local-editor` in Global: Undo of an alert assignment applied with no approval
+    card; after `local-admin` took the alert, Undo left it ("Local Administrator took
+    it 1 second before you pressed Undo."); Prepare again asked and then applied.
+  - Smoke run dd7e38f4 passed in 131 s: S1 7/7, S2 1/1, S3 1/1 and S4 1/1. Its
+    `stack_includes_change: no` comes from other work in `.wt\` worktrees; the
+    stack's API and UI ran the change.
+  - design `check_docs.py`, delivery `check_context.py` and `verify_documents.py`:
+    passed.
+  - The same three integration files with the pinned packages (`poetry sync
+    --all-extras` in a clean environment, no editable installs) and api `817474c`,
+    before api #37: 55 of 56 passed. The same maintenance test hit the compile limit
+    again (1,013 ms) before reaching Undo; its file then passed 14 of 14.
+  - This repository's unit suite with the pinned packages and api `786e1db`: 483
+    passed, 63 skipped, 1 failed. `test_maintenance_temporal.py` hit the same compile
+    limit and passed when its file ran alone.
+- Not verified:
+  - Undo of incidents, windows, presets, dashboards and rules on the real stack (the
+    integration tests cover them);
+  - the full browser suite;
+  - images built from the new pins.
+
+## 2026-12-10 Assistant on a real model: an empty last reply keeps the answer (REV-79)
+
+The local stack's assistant was pointed at the Anthropic API with Claude Haiku 5.5
+(`KEEP_LOCAL_ASSISTANT_PROVIDER=anthropic`, `KEEP_LOCAL_ASSISTANT_URL=https://api.anthropic.com`,
+`KEEP_LOCAL_ASSISTANT_MODEL=claude-haiku-5-5`). Ordinary questions then ended with
+"The assistant isn't reachable right now". A loopback relay that logged only the
+shape of each exchange showed why: Haiku called `count_alerts`, wrote its answer
+next to a `suggest_actions` call, and ended the turn with an empty reply, which
+keep-api rejected as `empty_reply` and reported as `assistant_model_unavailable`.
+The turn now answers with the last text the model wrote in it; a turn with no model
+text at all still fails. Merged on 2026-12-10 with merge commits: design #51
+(`be63083`, branch head `3e61911`) and api #35 (`d4b88fc`, branch head `18ff2da`).
+Delivery's pins are unchanged (api `e9d789a`, design `9e8ac4e`).
+
+- Executed on 2026-12-10 on the main keep-api and keep-design checkouts, on the fix branch:
+  - The six new `test_assistant_core.py` tests (both providers): before the fix the
+    two that replay Haiku's pattern failed (`'error' != 'done'`) and the four that
+    guard the no-text failure passed; after it the file passed 48 of 48.
+  - keep-api fast check (`ruff check src tests`, `pytest tests/unit -m "not
+    integration and not compatibility"`): clean, 473 passed. keep-api's own `.venv`
+    lacked eight packages of its lock since REV-79 (24 assistant tests failed on
+    main with `No module named 'httpx2'`); they were installed at the lock's
+    versions with `pip install --no-deps`, keeping the editable keep-domain and
+    keep-contracts.
+  - design `check_docs.py` and delivery `check_context.py`: passed.
+  - Panel on the local stack, API restarted on the branch: "How many alerts are
+    firing right now?" answered "There are 61 firing alerts right now…", the
+    Feed's Firing count; `assistant_turn` logged `answered` (1 step, 2 tool calls).
+  - Smoke run 8c7ca8e1 passed in 121 s: S1 7/7, S2 1/1, S3 1/1 and S4 1/1. Its
+    `stack_includes_change: no` comes from other sessions' work in `.wt\`
+    worktrees; the stack's API ran the fix branch.
+  - CI: both PRs passed their push and pull_request `verify` runs before merging.
+- Local stack note: `local_identity.py environment` passes the provider, address
+  and model on, but not `KEEP_ASSISTANT_API_KEY` or `KEEP_ASSISTANT_CA_FILE`, so a
+  launcher start or restart brings the API up without the key. Restart only the
+  API with the key set in its environment.
+- Not verified:
+  - a turn in which the model prepares a change but writes no text (it still
+    fails as before; not seen with Haiku);
+  - CI on main after the merges;
+  - pins of the fix in delivery.
+
 ## 2026-12-08 Keep assistant (REV-79)
 
 A side panel on every tenant screen (rail tile "Assistant" or Ctrl+/) where a
@@ -163,7 +1123,8 @@ report; S3's browser check and the S4 incident lifecycle are now written tests
 runbook listed as manual. Bootstrap installs a `smoke-runner` subagent (Haiku) and
 the `smoke_gate.py` hooks at the workspace root: after an app change a session
 can't finish until that subagent has run the command on the current content. See
-the development runbook, "One command and the finish gate". Branch
+the development runbook, "Run smoke locally" and "The finish gate" (one section
+named "One command and the finish gate" until 2026-12-10). Branch
 `feat/smoke-runner` in frontend and delivery; tooling only, no REV entry.
 
 - Executed on 2026-11-19 on the branch code:

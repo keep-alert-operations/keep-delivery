@@ -103,11 +103,12 @@ alert pipeline, which saves memory:
 ```
 
 The UI profile runs PostgreSQL, Elasticsearch, Redis and OpenLDAP in Compose, and the
-mock ADAPI, Product API, UI and indexer as local processes. Kafka, Kong, Kong's
-database, Grafana, Fluent Bit, Prometheus, the Ingestion API, the source and
-correlation workers and local v2 are stopped, not removed: volumes and data stay. The
-API, the indexer and the one-time directory publication start without
-`KEEP_KAFKA_BOOTSTRAP` and `KEEP_LOG_SHIP_URL`. `.local/identity/app-environment.json`
+mock ADAPI, Product API, UI, indexer and the assistant's review service as local
+processes. Kafka, Kong, Kong's database, Grafana, Fluent Bit, Prometheus, the Ingestion
+API, the source and correlation workers and local v2 are stopped, not removed: volumes
+and data stay. The API, the indexer, the review service and the one-time directory
+publication start without `KEEP_KAFKA_BOOTSTRAP` and `KEEP_LOG_SHIP_URL`.
+`.local/identity/app-environment.json`
 keeps both settings, so tools that read it themselves (the S1 spec's directory
 refresh, side-stack recipes) still try Kafka and Fluent Bit and fail softly.
 
@@ -218,6 +219,8 @@ release.** Additional capability status:
 
 - Correlation and maintenance are always on (REV-39). Maintenance window
   deletion stays unavailable until protected recovery exists.
+- Presets and dashboards delete without recovery evidence (REV-87), so their
+  Delete works with the `recovery` gate closed.
 - Managed operators/native v2 are available with the optional
   [local Kong/Grafana setup](local-v2.md); company integration remains unqualified.
 - Protected retention/recovery require independent evidence and remaining
@@ -269,13 +272,23 @@ none. `unresolved` lists alerts whose latest source event is missing, which keep
 provider. Each filled alert gets a new projection version, so search shows its
 provider once the indexer applies it.
 
+## Alert environment upgrade (REV-85)
+
+REV-85 adds `environment` to every search document, so upgrade a stack from before
+it with the rebuild above (Start applies migration 0075 first). Nothing needs
+filling: existing v2 alerts keep a NULL column, which reads as production, and v1
+alerts have no environment. Restart local v2 after the rebuild, as above. The
+demo payloads of `scripts/local_v2_verify.py` send no environment, so their alerts
+are production and keep their keys.
+
 ## Always-on correlation and maintenance (REV-39)
 
 Correlation rules and maintenance windows have no capability gate. Per-rule and
 per-window Enable/Disable still apply. `scripts/local_identity.py` always points
 `KEEP_CAPACITY_PROFILE` at `qualification/development-capacity.json`, which sets
 no correlation or maintenance budgets, so both run without limits here. The
-launcher always starts the `correlation` worker with `source` and `indexer`.
+launcher always starts the `correlation` worker with `source`, `indexer` and the
+assistant's review service.
 Window deletion still requires the `recovery` and `human_auth` gates and the
 recovery evidence store, so it remains unavailable until protected recovery exists.
 The REV-30 preview, `scripts/local_correlation.py` and its
@@ -415,11 +428,27 @@ fake model next to the API (58092 is the mock ADAPI):
 
 It speaks both the OpenAI chat-completions API and the Anthropic messages API with
 scripted replies. "Assign 4 firing alerts to me" searches for firing alerts without
-an owner and prepares assigning them to you; "How many alerts are firing?" counts
-them. Messages containing `fake:down` (HTTP 503), `fake:malformed` (a body of the
+an owner and prepares assigning them to you; "Assign them to me" prepares assigning
+the alerts selected in the list, and asks which alerts when none are (REV-80); "How
+many alerts are firing?" counts them. Messages containing `fake:down` (HTTP 503), `fake:malformed` (a body of the
 wrong shape) or `fake:slow` (75 seconds, past the 60-second limit of one model call)
 show the panel's can't-reach-the-model state. Anything else gets a short help answer. With the
 fake stopped, the panel says it can't reach its model.
+
+**The review service (REV-82)** always runs next to the workers as `assistant_review`
+(`python -m keep.assistant.review`), with its own login `keep_local_assistant_review` and
+two connections. With the assistant off it does nothing. Start creates the login, so the
+first start after this change must be a normal Start, not only `local_identity.py
+environment`. To see it work with the fake model:
+
+1. In two new chats, write "My services are payments-api and checkout-api. How many alerts
+   are firing? fake:wrong". The marker `fake:wrong` makes the fake report a problem.
+2. Wait 15 minutes after the second answer, and up to a minute more.
+3. As a super admin, open Administration, Assistant: one problem, 2 times. In the panel,
+   "What I know about you" lists "my services", learned from 2 chats.
+
+"Remember that my services are payments-api and checkout-api" saves the word at once, and
+"Forget my services" removes it.
 
 ## Logs in Elasticsearch (REV-74)
 
@@ -505,6 +534,7 @@ application ports do not serve `/metrics`.
 | Source processor | 59103 | `keep-processor` |
 | Indexer | 59104 | `keep-indexer` |
 | Correlation | 59105 | `keep-correlation` |
+| Assistant review service | 59106 | `keep-assistant-review` |
 | Fluent Bit | container port 2020 | `keep-fluent-bit` |
 
 | What | Where |

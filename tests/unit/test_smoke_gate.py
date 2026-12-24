@@ -1,14 +1,23 @@
 """The smoke finish gate (scripts/smoke_gate.py).
 
-Requirements: smoke-runner plan (.plans/2026-11-18-smoke-runner.md) A10 and A13;
-user decisions of 2026-11-18 (a missing run always sends the agent back, a failed
-or blocked run sends it back once) and 2026-11-19 (Q1: a stop that waits for the
-user's answer is allowed once per code state). The fixtures copy the shapes of
-Claude Code's session transcript and ``subagents/agent-*.meta.json`` files.
+Requirements: smoke-runner plan (.plans/2026-11-18-smoke-runner.md) A13;
+user decisions of 2026-11-18 (a missing run sends the agent back, a failed or
+blocked run sends it back once) and 2026-11-19 (Q1: a stop that waits for the
+user's answer is allowed once per code state); smoke gate load plan
+(.plans/2026-12-09-smoke-gate-worktree-load.md) A1-A6, from the user's 2026-12-09
+retro decision P3, which capped missing-run reminders per session; remote smoke plan
+(.plans/2026-12-10-remote-smoke.md) A7, A8 and A9 with its decisions of 2026-12-10:
+only checkouts this session's edit tools changed count, worktree changes need a run
+again (superseding the load plan's A1 and A3, which only noticed them, because a
+GitHub run can test them), and a remote run needs no smoke-runner subagent while
+local runs keep that rule. The fixtures copy the shapes of Claude Code's session
+transcript and ``subagents/agent-*.meta.json`` files, and of ``smoke_remote.py``'s
+reports and run records.
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import importlib
 import io
 import json
@@ -16,6 +25,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from uuid import uuid4
 
 import pytest
@@ -71,11 +81,84 @@ class Session:
     def stop(self, **extra):
         return gate.on_stop(self.payload(**extra), self.ws)
 
-    def edit(self, text: str = "value = 2\n", path: Path | None = None) -> None:
-        (path or self.api / "src/app.py").write_text(text, encoding="utf-8")
+    def edit(
+        self, text: str = "value = 2\n", path: Path | None = None, tool: str | None = "Edit"
+    ) -> None:
+        """Changes a file, by default as this session's edit tool does: the hook runs first.
+
+        ``tool=None`` is a change the edit tools didn't make: a shell command, a pull or
+        another session.
+        """
+        target = path or self.api / "src/app.py"
+        if tool:
+            pre = self.payload(tool_name=tool, tool_input={"file_path": str(target)})
+            assert gate.on_pre_tool_use(pre, self.ws) is None
+        target.write_text(text, encoding="utf-8")
+
+    def shell(self, command: str) -> None:
+        """A shell tool call that names paths, as the hook sees it before it runs."""
+        pre = self.payload(tool_name="Bash", tool_input={"command": command})
+        assert gate.on_pre_tool_use(pre, self.ws) is None
 
     def checkout(self, path: Path | None = None):
         return state.describe(path or self.api)
+
+    def worktree(self, name: str = "task") -> Path:
+        """A new ``.wt/<name>/keep-api`` worktree; no tool call has named it yet."""
+        tree = self.ws / ".wt" / name / "keep-api"
+        git(self.api, "worktree", "add", "-q", str(tree), "-b", name)
+        return tree
+
+    def rows(self, paths: tuple[Path, ...]) -> list[dict]:
+        rows = []
+        for path in paths or (self.api,):
+            checkout = self.checkout(path)
+            rows.append(
+                {
+                    "key": checkout.key,
+                    "path": str(checkout.path),
+                    "repo": checkout.repo,
+                    "fingerprint": state.fingerprint(checkout),
+                }
+            )
+        return rows
+
+    def remote_report(self, *paths: Path, result="passed", included="yes", reason="") -> str:
+        """A report as ``smoke_remote.py`` stores it, covering these checkouts as they are now."""
+        run_id = str(uuid4())
+        self.reports.mkdir(parents=True, exist_ok=True)
+        scenario = {"result": result, "reason": reason or ("" if result == "passed" else "x")}
+        body = {
+            "run_id": run_id,
+            "source": "github",
+            "result": result,
+            "algorithm_version": state.ALGORITHM_VERSION,
+            "scenarios": {name: dict(scenario) for name in ("S1", "S2", "S3", "S4")},
+            "stack_includes_change": {"value": included, "reason": "test"},
+            "checkouts": self.rows(paths),
+            "received_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        (self.reports / f"{run_id}.json").write_text(json.dumps(body), encoding="utf-8")
+        return run_id
+
+    def remote_run(self, *paths: Path, pid: int | None = None, age: float = 0.0) -> str:
+        """A ``smoke_remote.py`` client's record for a run that is still waiting for GitHub."""
+        run_id = str(uuid4())
+        folder = self.ws / "keep-delivery/.local/smoke/remote"
+        folder.mkdir(parents=True, exist_ok=True)
+        body = {
+            "run_id": run_id,
+            "pid": os.getpid() if pid is None else pid,
+            "started_at": time.time() - age,
+            "state": "running",
+            "ref": f"refs/smoke/{run_id}",
+            "job": 1,
+            "commits": {},
+            "checkouts": self.rows(paths),
+            "uploaded": [],
+        }
+        (folder / f"{run_id}.json").write_text(json.dumps(body), encoding="utf-8")
+        return run_id
 
     def report(self, result="passed", version=None, checkouts=None) -> str:
         run_id = str(uuid4())
@@ -204,7 +287,7 @@ def test_a_docs_only_change_allows(session):
 
 def test_a_missing_state_file_baselines_and_allows(session):
     gate.state_path(session.ws, session.id).unlink()
-    session.edit()
+    session.edit(tool=None)  # made before the hooks were installed
     result = session.stop()
     assert not is_block(result) and "started late" in result["systemMessage"]
     assert session.stop() is None  # the edit predates the new baseline
@@ -219,14 +302,49 @@ def test_reverting_the_change_allows(session):
 # ------------------------------------------------------------- missing run
 
 
-def test_an_app_change_without_a_run_blocks_with_the_subagent_and_command(session):
+def test_an_app_change_without_a_run_blocks_with_the_remote_command(session):
+    """A7: the block names the remote command; the local subagent is the asked-for alternative.
+
+    Requirements: remote smoke plan A7 and its decision that remote runs need no
+    subagent while local runs keep the smoke-runner rule.
+    """
     session.edit()
     result = session.stop()
     assert is_block(result)
     reason = result["reason"]
+    remote = f'scripts{os.sep}smoke_remote.py run --workspace "{session.ws}"'
+    assert f'{remote} --checkout "{session.api}"' in reason
+    assert "run_in_background" in reason
+    assert reason.index("smoke_remote.py") < reason.index("smoke-runner")
     assert 'subagent_type "smoke-runner"' in reason
     assert f'scripts{os.sep}smoke.py" run --workspace "{session.ws}"' in reason
-    assert str(session.api) in reason
+
+
+def test_the_block_says_to_pass_the_remote_command_to_powershell_as_written(session):
+    """A11: agents told only the command ran it with Bash or added & and quotes.
+
+    Both forms were denied in headless trials on 2026-12-11, because the allow rule
+    matches only the bare PowerShell form; with this sentence they used it as written.
+
+    Requirements: remote smoke plan A11 and step 11.
+    """
+    session.edit()
+    reason = session.stop()["reason"]
+    sentence = "Pass this command to the PowerShell tool exactly as written, without adding & or quotes"
+    assert sentence in reason
+    assert reason.index(sentence) < reason.index("smoke_remote.py run")
+
+
+def test_a_workspace_path_that_needs_quotes_says_the_command_asks(tmp_path):
+    """No allow rule can match the quoted form, so the gate says it will ask.
+
+    Requirements: remote smoke plan step 11.
+    """
+    workspace = tmp_path / "my workspace"
+    (workspace / "keep-delivery").mkdir(parents=True)
+    advice = gate.as_written(workspace)
+    assert "PowerShell tool" in advice and "asks for permission" in advice
+    assert "exactly as written" not in advice
 
 
 def test_a_missing_run_blocks_every_stop_up_to_the_safety_limit(session):
@@ -237,16 +355,407 @@ def test_a_missing_run_blocks_every_stop_up_to_the_safety_limit(session):
     assert not is_block(result) and "reminders" in result["systemMessage"]
 
 
-def test_an_edit_in_a_worktree_named_by_a_tool_counts(session):
-    """A10: a root session editing .wt/<task>/<repo> is gated too."""
-    worktree = session.ws / ".wt/task/keep-api"
-    git(session.api, "worktree", "add", "-q", str(worktree), "-b", "task")
-    target = worktree / "src/app.py"
-    pre = session.payload(tool_name="Edit", tool_input={"file_path": str(target)})
-    assert gate.on_pre_tool_use(pre, session.ws) is None
-    session.edit(path=target)
+def test_reminders_are_capped_per_session_across_code_states(session):
+    """A4, A5: five reminders per session, not per code state; one notice, then silence.
+
+    Requirements: smoke gate load plan A4 and A5; retro P3 (2026-12-09).
+    """
+    for value in range(2, 2 + gate.MAX_MISSING_BLOCKS):
+        session.edit(f"value = {value}\n")
+        assert is_block(session.stop())
+    session.edit("value = 100\n")
     result = session.stop()
-    assert is_block(result) and str(worktree) in result["reason"]
+    assert not is_block(result) and "reminders" in result["systemMessage"]
+    session.edit("value = 101\n")
+    assert session.stop() is None
+    assert session.stop() is None
+
+
+def test_counts_from_an_older_state_file_add_up(session):
+    """A6: a session file the earlier gate wrote (counts per code state) keeps working.
+
+    Requirements: smoke gate load plan A6.
+    """
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["missing_blocks"] = {"0123456789abcdef": gate.MAX_MISSING_BLOCKS - 1}
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    session.edit()
+    assert is_block(session.stop())
+    result = session.stop()
+    assert not is_block(result) and "reminders" in result["systemMessage"]
+
+
+# ------------------------------------------------------------- worktrees and task folders
+
+
+def remote_line(session, *paths: Path) -> str:
+    named = "".join(f' --checkout "{path}"' for path in paths)
+    return f'smoke_remote.py run --workspace "{session.ws}"{named}'
+
+
+def test_a_worktree_edited_without_a_run_blocks_with_its_remote_command(session):
+    """A7: worktree changes need a run again, and only the remote command can test them.
+
+    Requirements: remote smoke plan A7 and its decision that worktree changes need a
+    run again, superseding the load plan's A1 (one notice) for this session's edits.
+    """
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    result = session.stop()
+    assert is_block(result)
+    assert remote_line(session, worktree) in result["reason"]
+    assert "smoke-runner" not in result["reason"]  # the local stack can't load a worktree
+    assert f'--checkout "{session.api}"' not in result["reason"]
+
+
+def test_a_covering_remote_report_allows_without_a_subagent(session):
+    """A7: a passed GitHub run with ``stack_includes_change: yes`` covers its task folder."""
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.remote_report(worktree)
+    assert session.stop() is None
+
+
+def test_a_covering_remote_report_allows_a_main_checkout_change(session):
+    """A7: the workspace root's checkouts are covered by a remote run as well."""
+    session.edit()
+    session.remote_report(session.api)
+    assert session.stop() is None
+
+
+def test_a_remote_run_that_did_not_prove_its_content_does_not_count(session):
+    """Plan step 8: ``stack_includes_change: no`` means the runner didn't test this content."""
+    session.edit()
+    run_id = session.remote_report(session.api, included="no")
+    result = session.stop()
+    assert is_block(result)
+    assert f"Smoke run {run_id} passed but didn't show" in result["reason"]
+
+
+def test_a_remote_run_in_progress_allows_without_counting(session):
+    """A7: a live client younger than the wait limit holds the gate open."""
+    session.edit()
+    session.remote_run(session.api)
+    assert session.stop() is None
+    saved = json.loads(gate.state_path(session.ws, session.id).read_text())
+    assert saved["missing_blocks"] == {}
+
+
+def finished_pid() -> int:
+    """The ID of a process that has ended."""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=60)
+    return child.pid
+
+
+def test_a_remote_run_whose_client_died_blocks_and_names_the_wait_command(session):
+    """A7: a record whose client process is gone is no run in progress."""
+    session.edit()
+    run_id = session.remote_run(session.api, pid=finished_pid())
+    result = session.stop()
+    assert is_block(result)
+    assert f'smoke_remote.py wait --workspace "{session.ws}" --run-id {run_id}' in result["reason"]
+
+
+def test_a_remote_run_past_the_wait_limit_blocks(session):
+    """A7: a live client older than the wait limit no longer counts as in progress."""
+    session.edit()
+    session.remote_run(session.api, age=state.REMOTE_WAIT_SECONDS + 1)
+    assert is_block(session.stop())
+
+
+def test_a_remote_run_for_older_content_does_not_count(session):
+    """A7: a run in progress for other content doesn't hold the gate open."""
+    session.edit()
+    session.remote_run(session.api)
+    session.edit("value = 3\n")
+    assert is_block(session.stop())
+
+
+@pytest.mark.parametrize("result", ["failed", "partial", "blocked"])
+def test_a_remote_run_that_did_not_pass_blocks_once(session, result):
+    """A7, A9: a failed run or GitHub trouble sends the agent back once, then lets it stop."""
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    included = "no" if result == "blocked" else "yes"
+    run_id = session.remote_report(worktree, result=result, included=included)
+    first = session.stop()
+    assert is_block(first)
+    assert f"Smoke run {run_id} {result}" in first["reason"]
+    assert "don't start the local stack" in first["reason"]
+    assert session.stop() is None
+
+
+def test_content_changed_after_a_remote_run_needs_another_run(session):
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.remote_report(worktree)
+    session.edit("value = 3\n", path=worktree / "src/app.py")
+    result = session.stop()
+    assert is_block(result) and "covered older code" in result["reason"]
+
+
+def test_two_task_folders_of_one_repository_need_one_run_each(session):
+    """A7: one command per task folder, and each folder's own report covers it."""
+    one, two = session.worktree("one"), session.worktree("two")
+    session.edit(path=one / "src/app.py")
+    session.edit("value = 3\n", path=two / "src/app.py")
+    result = session.stop()
+    assert is_block(result)
+    assert remote_line(session, one) in result["reason"]
+    assert remote_line(session, two) in result["reason"]
+    session.remote_report(one)
+    result = session.stop()
+    assert is_block(result)
+    assert remote_line(session, two) in result["reason"]
+    assert remote_line(session, one) not in result["reason"]
+    session.remote_report(two)
+    assert session.stop() is None
+
+
+def test_a_mixed_change_needs_a_run_for_the_root_and_for_the_worktree(session):
+    """A7: a local smoke-runner run covers the main checkouts but can't test a worktree."""
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.edit()
+    result = session.stop()
+    assert is_block(result)
+    assert remote_line(session, session.api) in result["reason"]
+    assert remote_line(session, worktree) in result["reason"]
+    session.subagent(session.report())  # a local run: covers the main keep-api only
+    result = session.stop()
+    assert is_block(result)
+    assert remote_line(session, worktree) in result["reason"]
+    assert remote_line(session, session.api) not in result["reason"]
+    session.remote_report(worktree)
+    assert session.stop() is None
+
+
+def test_one_command_names_every_checkout_this_session_changed_in_its_folder(session):
+    """A7: one command names every checkout of its folder that this session changed."""
+    domain = session.ws / "keep-domain"
+    make_repo(domain)
+    gate.state_path(session.ws, session.id).unlink()
+    session.start()
+    one = session.ws / ".wt/one"
+    git(session.api, "worktree", "add", "-q", str(one / "keep-api"), "-b", "one")
+    git(domain, "worktree", "add", "-q", str(one / "keep-domain"), "-b", "one")
+    session.edit(path=one / "keep-api/src/app.py")
+    session.edit(path=one / "keep-domain/src/app.py")
+    reason = session.stop()["reason"]
+    assert reason.count("smoke_remote.py run") == 1
+    assert remote_line(session, one / "keep-api", one / "keep-domain") in reason or remote_line(
+        session, one / "keep-domain", one / "keep-api"
+    ) in reason
+
+
+@pytest.mark.parametrize("where", ["main", "worktree"])
+def test_a_checkout_named_in_a_shell_command_and_then_edited_blocks(session, where):
+    """A7: the mark is set on every edit, also in a checkout a shell command named first.
+
+    Requirements: remote smoke plan A7 and step 10 (``on_pre_tool_use`` used to return
+    early for a checkout it had already recorded).
+    """
+    target = session.api if where == "main" else session.worktree()
+    session.shell(f'git -C "{target.as_posix()}" status')
+    session.edit("value = 4\n", path=target / "src/app.py", tool=None)  # a shell command's change
+    assert not is_block(session.stop())
+    session.edit("value = 5\n", path=target / "src/app.py")
+    result = session.stop()
+    assert is_block(result) and remote_line(session, target) in result["reason"]
+
+
+def test_an_edit_of_an_ignored_file_does_not_mark_the_checkout(session):
+    """A8: ignored files aren't content, so editing them doesn't make this session answer."""
+    (session.api / ".gitignore").write_text(".local/\n", encoding="utf-8")
+    git(session.api, "add", ".gitignore")
+    git(session.api, "commit", "-q", "-m", "ignore .local")
+    gate.state_path(session.ws, session.id).unlink()
+    session.start()
+    (session.api / ".local").mkdir()
+    session.edit("{}", path=session.api / ".local/state.json")
+    session.edit(tool=None)  # then another session changes app code there
+    result = session.stop()
+    assert not is_block(result)
+    saved = json.loads(gate.state_path(session.ws, session.id).read_text())
+    assert saved["edited"] == [] and saved["edit_files"] == {}
+
+
+def test_a_main_checkout_reached_through_a_link_still_blocks(session, tmp_path):
+    """D1: how the workspace path is spelled doesn't change what the gate watches.
+
+    Git reports real paths, so a workspace opened through a junction or symlink must
+    still mark and check its main checkouts. Requirements: smoke gate load plan D1
+    (review round 1); remote smoke plan step 10.
+    """
+    link = tmp_path / "linked-ws"
+    try:
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(session.ws), str(link))
+        else:
+            link.symlink_to(session.ws, target_is_directory=True)
+    except (ImportError, AttributeError, OSError) as error:
+        pytest.skip(f"this host can't link a directory: {error}")
+    payload = {**session.payload(), "session_id": str(uuid4()), "cwd": str(link)}
+    assert gate.on_session_start(payload, link) is None
+    target = link / "keep-api/src/app.py"
+    pre = {**payload, "tool_name": "Edit", "tool_input": {"file_path": str(target)}}
+    assert gate.on_pre_tool_use(pre, link) is None
+    target.write_text("value = 2\n", encoding="utf-8")
+    result = gate.on_stop(payload, link)
+    assert is_block(result) and str(link / "keep-api") in result["reason"]
+
+
+# ------------------------------------------------------------- A8: work this session didn't do
+
+
+def test_a_worktree_named_in_a_shell_command_and_changed_by_another_session_allows(session):
+    """A8: naming a worktree isn't editing it; no upload of someone else's work is suggested."""
+    worktree = session.worktree("other")
+    session.shell(f'git -C "{worktree.as_posix()}" log -1')
+    session.edit(tool=None, path=worktree / "src/app.py")
+    result = session.stop()
+    assert not is_block(result)
+    assert "smoke_remote" not in json.dumps(result)
+    assert str(worktree) in result["systemMessage"]  # the user's one notice
+    assert session.stop() is None
+
+
+@pytest.mark.parametrize("docs_edit", [False, True])
+def test_main_checkouts_pulled_after_the_session_started_allow(session, docs_edit):
+    """A8: replay of 2026-12-10: another session pulled main; this one edited only docs there.
+
+    The gate of that day blocked this stop: the main checkout's content had changed
+    since the session started. Requirements: remote smoke plan A8.
+    """
+    upstream = session.ws.parent / "upstream"
+    git(session.ws, "clone", "-q", str(session.api), str(upstream))
+    git(upstream, "config", "user.email", "smoke@example.invalid")
+    git(upstream, "config", "user.name", "Smoke test")
+    (upstream / "src/app.py").write_text("value = 42\n", encoding="utf-8")
+    git(upstream, "commit", "-q", "-am", "merged elsewhere")
+    git(session.api, "pull", "-q", "--ff-only", str(upstream), "main")  # not this session
+    if docs_edit:
+        session.edit("notes\n", path=session.api / "README.md")
+    result = session.stop()
+    assert not is_block(result)
+    assert "smoke_remote" not in json.dumps(result)
+
+
+def pull_other_work(session) -> None:
+    """Another session commits ``src/other.py`` elsewhere and keep-api pulls it."""
+    upstream = session.ws.parent / "upstream"
+    git(session.ws, "clone", "-q", str(session.api), str(upstream))
+    git(upstream, "config", "user.email", "smoke@example.invalid")
+    git(upstream, "config", "user.name", "Smoke test")
+    (upstream / "src/other.py").write_text("other = 1\n", encoding="utf-8")
+    git(upstream, "add", "src/other.py")
+    git(upstream, "commit", "-q", "-m", "merged elsewhere")
+    git(session.api, "pull", "-q", "--ff-only", str(upstream), "main")  # not this session
+
+
+@pytest.mark.parametrize(("tool", "file"), [("Edit", "src/app.py"), ("Write", "src/new.py")])
+def test_an_edit_tool_call_that_wrote_nothing_does_not_mark_the_checkout(session, tool, file):
+    """A8: a failed or denied edit (``old_string`` not found, permission refused) is no edit.
+
+    Its PreToolUse hook runs, but the file stays as it was, so a later pull of other
+    work into that checkout must not ask this session for a smoke run. Verifier repro
+    of 2026-12-11. Requirements: remote smoke plan A8.
+    """
+    target = session.api / file
+    pre = session.payload(tool_name=tool, tool_input={"file_path": str(target)})
+    assert gate.on_pre_tool_use(pre, session.ws) is None  # the tool then writes nothing
+    pull_other_work(session)
+    result = session.stop()
+    assert not is_block(result)
+    assert "smoke_remote" not in json.dumps(result)
+    assert str(session.api) in result["systemMessage"]  # the user's one notice
+
+
+def test_an_edit_reverted_to_its_earlier_content_does_not_mark_the_checkout(session):
+    """A8: an edit undone by a later edit leaves no change of this session behind.
+
+    Verifier repro of 2026-12-11: the stop was allowed, but a pull of other work into
+    the checkout afterwards made it block. Requirements: remote smoke plan A8.
+    """
+    session.edit()
+    session.edit("value = 1\n")  # back to the content before the first edit
+    assert session.stop() is None
+    pull_other_work(session)
+    result = session.stop()
+    assert not is_block(result)
+    assert "smoke_remote" not in json.dumps(result)
+
+
+def test_a_file_created_by_the_edit_tools_marks_the_checkout(session):
+    """A7: a Write of a new app file is a change; only an unchanged file is no edit.
+
+    Requirements: remote smoke plan A7 and A8.
+    """
+    session.edit("created = 1\n", path=session.api / "src/new.py", tool="Write")
+    pull_other_work(session)
+    result = session.stop()
+    assert is_block(result) and remote_line(session, session.api) in result["reason"]
+
+
+def test_the_notice_about_unmarked_changes_is_shown_once(session):
+    session.edit(tool=None)
+    first = session.stop()
+    assert not is_block(first) and "not through this session's edit tools" in first["systemMessage"]
+    session.edit("value = 3\n", tool=None)
+    assert session.stop() is None
+
+
+def test_a_state_file_from_the_older_gate_counts_from_the_next_edit(session):
+    """A7: a session file without edit marks raises nothing; the next edit is marked."""
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    del saved["edited"], saved["edit_files"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    session.edit(tool=None)  # before the new gate: not counted
+    assert not is_block(session.stop())
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["edited"] == [] and saved["edit_files"] == {}
+    session.edit("value = 3\n")
+    assert is_block(session.stop())
+
+
+def test_checkout_marks_from_the_gate_before_file_records_still_count(session):
+    """A7: a session that edited before the gate update is still asked for its run.
+
+    That gate marked the checkout (``edited``) and recorded no files.
+    Requirements: remote smoke plan A7.
+    """
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["edited"] = [state.path_key(session.api)]
+    del saved["edit_files"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    session.edit(tool=None)  # the edit that older gate marked
+    result = session.stop()
+    assert is_block(result) and remote_line(session, session.api) in result["reason"]
+
+
+def test_the_hooks_read_an_older_state_file_through_main(session, monkeypatch, capsys):
+    """A7: the entry point never fails on an older state file, from start to stop."""
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    del saved["edited"], saved["edit_files"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    edit = session.payload(
+        tool_name="Edit", tool_input={"file_path": str(session.api / "src/app.py")}
+    )
+    for event, payload in (("pre-tool-use", edit), ("stop", session.payload())):
+        if event == "stop":
+            session.edit(tool=None)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        assert gate.main(["smoke_gate.py", event]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out)["decision"] == "block"
 
 
 def test_a_shell_command_naming_a_worktree_baselines_it(session):
@@ -268,7 +777,7 @@ def test_an_untouched_worktree_of_another_session_is_ignored(session):
     """A10: only checkouts this session named are watched besides the main ones."""
     worktree = session.ws / ".wt/other/keep-api"
     git(session.api, "worktree", "add", "-q", str(worktree), "-b", "other")
-    session.edit(path=worktree / "src/app.py")
+    session.edit(path=worktree / "src/app.py", tool=None)
     assert session.stop() is None
 
 
@@ -379,11 +888,69 @@ def test_a_cli_runner_without_a_finished_flag_counts_once_its_answer_is_written(
     assert is_block(result) and f"Smoke run {failed} failed" in result["reason"]
 
 
-def test_unreadable_subagent_files_block_once_with_the_reason(session):
+def test_unreadable_subagent_files_are_named_but_a_github_run_is_still_asked_for(session):
+    """Only local evidence depends on subagent files; they no longer excuse the remote run.
+
+    Requirements: remote smoke plan step 10 (remote runs need no subagent); review of
+    PR #81: the old "block once, then allow" let a main-checkout change through untested.
+    """
     session.edit()
     session.subagent(session.report(), transcript=False)
     first = session.stop()
     assert is_block(first) and "can't read" in first["reason"]
+    assert remote_line(session, session.api) in first["reason"]
+    assert is_block(session.stop())
+    session.remote_report(session.api)
+    assert session.stop() is None
+
+
+def test_an_edited_worktree_removed_without_a_run_blocks_once(session):
+    """Review of PR #81: removing the worktree must not skip the gate."""
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    git(session.api, "worktree", "remove", "--force", str(worktree))
+    first = session.stop()
+    assert is_block(first) and "no longer exists" in first["reason"]
+    assert str(worktree) in first["reason"]
+    assert session.stop() is None
+
+
+def test_an_edited_worktree_removed_after_a_passing_run_allows(session):
+    """Also when the report arrives in the second the session started.
+
+    ``received_at`` has whole seconds and the session's ``created_at`` fractions, so a
+    report from that same second must still count (it failed on the fast CI runner).
+    """
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    run_id = session.remote_report(worktree)
+    report = json.loads((session.reports / f"{run_id}.json").read_text(encoding="utf-8"))
+    received = datetime.fromisoformat(report["received_at"]).timestamp()
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["created_at"] = received + 0.9
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    git(session.api, "worktree", "remove", "--force", str(worktree))
+    assert session.stop() is None
+
+
+def test_a_passing_run_from_before_the_session_does_not_cover_a_removed_worktree(session):
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.remote_report(worktree)
+    path = gate.state_path(session.ws, session.id)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["created_at"] = time.time() + 60  # the run came a minute before the session
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    git(session.api, "worktree", "remove", "--force", str(worktree))
+    assert is_block(session.stop())
+
+
+def test_an_edited_worktree_removed_while_its_run_is_live_allows(session):
+    worktree = session.worktree()
+    session.edit(path=worktree / "src/app.py")
+    session.remote_run(worktree)
+    git(session.api, "worktree", "remove", "--force", str(worktree))
     assert session.stop() is None
 
 

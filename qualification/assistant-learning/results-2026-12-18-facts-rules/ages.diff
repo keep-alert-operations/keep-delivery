@@ -1,0 +1,49 @@
+diff --git a/src/keep/assistant/tools.py b/src/keep/assistant/tools.py
+index cab70f2..bea82d5 100644
+--- a/src/keep/assistant/tools.py
++++ b/src/keep/assistant/tools.py
+@@ -324,6 +324,23 @@ def _number(value):
+         return None
+ 
+ 
++def _ago(stamp, now):
++    """How long before ``now`` an ISO time was, such as "50 min ago" or "5 h 14 min ago":
++    a model that compares times itself says "still arriving" of alerts that stopped."""
++    try:
++        minutes = int((now - datetime.fromisoformat(stamp)).total_seconds() // 60)
++    except (TypeError, ValueError):
++        return None
++    if minutes < 1:
++        return "under 1 min ago"
++    if minutes < 60:
++        return f"{minutes} min ago"
++    hours, minutes = divmod(minutes, 60)
++    if hours < 48:
++        return f"{hours} h {minutes} min ago" if minutes else f"{hours} h ago"
++    return f"{round(hours / 24)} days ago"
++
++
+ def _all_matches(turn, args, total):
+     """Every match of a search whose rows leave some out, by alert name, each name with
+     the counts of its own alerts only (REV-79, assistant 3 Q1). None when it can't be
+@@ -336,6 +353,7 @@ def _all_matches(turn, args, total):
+     breakdown, owners = found["breakdown"], found["owners"]
+     if breakdown is None or found["total"] != total:
+         return None
++    now = datetime.now(UTC)
+     names = {}
+     for item in breakdown.names:
+         entry = {"count": item.count, "display_status": item.statuses}
+@@ -351,7 +369,11 @@ def _all_matches(turn, args, total):
+         other = {("owner" if k == "assignee_id" else k): n for k, n in item.other.items()}
+         if other:
+             entry["other_values"] = other
+-        entry |= {k: v for k, v in (("oldest", item.oldest), ("newest", item.newest)) if v}
++        for key, stamp in (("oldest", item.oldest), ("newest", item.newest)):
++            if stamp:
++                entry[key] = stamp
++                if ago := _ago(stamp, now):
++                    entry[f"{key}_ago"] = ago
+         names[item.name] = entry
+     return {"names": names, "other_names": breakdown.other}
+ 

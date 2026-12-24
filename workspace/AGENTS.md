@@ -50,7 +50,7 @@ Questions, changes, investigations, reviews and operations all start here.
 | Product areas | `shared-views` | Saved presets and dashboards: definitions, panels, count batches, shared editing and references. |
 | Product areas | `operators` | Operator lifecycle and API keys, Kong gateway policy, synchronous provisioning and shared Grafana routing. |
 | Product areas | `identity-access` | Sign-in and sessions, tenants and roles, grants, directory publication, tenant visibility and assignee eligibility. |
-| Product areas | `assistant` | The in-product assistant: chats, questions, proposals and approval, history marker, chat retention, model endpoint configuration. |
+| Product areas | `assistant` | The in-product assistant: chats, proposals and approval, retention, model endpoint, what it knows about each user, the review service and its problems list. |
 | Platform | `shared-commands` | Shared mutation rules: request validation, expected revisions, idempotent retries, conflicts and error results. |
 | Platform | `database` | PostgreSQL tables, columns, indexes, RLS and privileges, transactions and lock order, and the migration chain. |
 | Platform | `http-contract` | Product and Ingestion API endpoints, request/response envelopes, errors, OpenAPI generation and the generated client. |
@@ -132,6 +132,12 @@ where applicable. Read the following sections when their trigger applies:
 - Use existing local-stack tooling and isolated synthetic fixtures. Inspect processes,
   ports and data before starting/stopping services. Serialize heavy native-CEL,
   frontend build and browser suites. Keep secrets/local state out of Git and reports.
+- The full local stack takes about 7.5 GB of memory. Start it only when the task
+  needs a runtime check. In the final report, say whether it is still running and
+  offer to stop it (`keep-delivery/scripts/local-runtime.ps1 -Action Stop`).
+- Search inside a repository folder (Grep or Glob `path: keep-frontend/src`), not
+  from the workspace root: `.wt` worktrees with `node_modules` and `.venv` make
+  root-wide searches time out.
 - Complete affected producer and consumer work, run required checks, and update
   inaccurate linked guidance in the same change. Report actual revisions/results and
   skipped checks; old evidence is not proof for changed code or production readiness.
@@ -159,12 +165,24 @@ where applicable. Read the following sections when their trigger applies:
   baseline plus impact-based checks; backend changes affecting UI also require
   browser journeys. Report blocked/skipped checks and repair/retest failures.
   Documentation-only changes use documentation/discovery checks.
-- Finish rule: after an app change (anything but docs, CI and agent files), run the
-  `smoke-runner` subagent with the command the smoke gate names before finishing;
-  the gate blocks finishing without a covering run. Handle its result: fix and rerun
-  a failure the change caused, report a stack problem or a block with its reason, and
-  state `stack_includes_change` in the final report. See the runbook's "One command
-  and the finish gate".
+- Finish rule: after an app change (anything but docs, CI and agent files), in a
+  worktree or a main checkout, run smoke S1–S4 on GitHub before finishing with the
+  PowerShell tool (not Bash), in the background (`run_in_background`), and finish
+  after it ends, passing the command exactly as written:
+  `<root>\keep-delivery\.venv\Scripts\python.exe <root>\keep-delivery\scripts\smoke_remote.py run --workspace "<root>" --checkout "<checkout>"`,
+  the form bootstrap allows without a prompt (no `&` or quotes before `run`: an
+  allow rule never matches a command that starts with `&`). Use one run per task folder
+  (`.wt/<task>/` or the workspace root), with a `--checkout` for each checkout you
+  changed there. It tests uncommitted work and starts nothing on this computer.
+  The smoke gate blocks finishing until a passing run covers what this session
+  changed with its edit tools, and names the exact commands, at most five times per
+  session. If you changed app code only through shell commands, run the remote
+  smoke yourself; the gate doesn't ask. Run the local stack's smoke only when the
+  user asks for it.
+  Handle a smoke result: fix and rerun a failure the change caused, report GitHub
+  trouble (`blocked`) or a stack problem with its reason, and state
+  `stack_includes_change` in the final report. See the runbook's "Run smoke on
+  GitHub (the default)" and "The finish gate".
 - Executed evidence: `keep-delivery/status/implementation-status.md` and `keep-delivery/status/delivery-readiness.md`.
 - Context checks: `python qualification/check_context.py` in delivery.
 - Documentation checks: `python qualification/verify_documents.py` in delivery;
@@ -179,6 +197,6 @@ import beside it. Reconcile root edits before running delivery's
 and canonical copies consistent. The context index above is generated from the
 catalog by `context.py render`; edit the catalog, not the block. Generic workflow
 skills (planning, verification, review) stay in the global agent setup. Bootstrap
-also installs the `smoke-runner` subagent, the smoke gate hooks and one allow rule
-from `workspace/.claude/`. The context layer itself changes project navigation, not
-model selection, native permissions or hooks.
+also installs the smoke gate hooks, the allow rules for the smoke commands and the
+`smoke-runner` subagent for local runs from `workspace/.claude/`. The context layer
+itself changes project navigation, not model selection, native permissions or hooks.

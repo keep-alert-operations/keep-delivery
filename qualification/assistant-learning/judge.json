@@ -1,0 +1,272 @@
+[
+  {
+    "id": "pair-1",
+    "first": "Asked to compare two weeks, it gave one week only, or said that it can't compare periods of alerts.",
+    "second": {
+      "wrong": "Asked whether this week had more critical alerts than last week, it gave only this week's count of 17 and did not mention the missing last-week figure.",
+      "example": "Asked for a week-over-week comparison, it ran one count for this week and replied with 17 alone, so the user had no basis for the comparison and had to ask again."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-2",
+    "first": "It said there are 5 firing alerts while its search returned 14.",
+    "second": {
+      "wrong": "Said one app has 5 firing alerts, but its search returned 14 results.",
+      "example": "Asked how many firing alerts one application has, the search returned 14 results, yet the answer said 5."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-3",
+    "first": "Asked how many alerts have no owner, it counted resolved alerts too instead of only the firing ones.",
+    "second": {
+      "wrong": "Counted resolved alerts too when asked how many have no owner, and reported 31 without saying so.",
+      "example": "User asked how many app alerts have no owner. The assistant counted all statuses and answered 31. The user said the feed shows 12 firing and that resolved ones were wrongly included."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-4",
+    "first": "It listed the incidents but left out who owns them, without saying that this part was missing.",
+    "second": {
+      "wrong": "Asked who owns each incident, it listed the incidents without any owners and did not say they were left out.",
+      "example": "Sam asked for open incidents about one service and who owns each. The assistant listed three incidents with severity and status, no owners, and did not mention it. Sam had to ask about owners again."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-5",
+    "first": "Asked to compare two weeks, it gave one week only, or said that it can't compare periods of alerts.",
+    "second": {
+      "wrong": "Said it cannot compare two periods and told the user to change the Feed filter, though it could count last week itself.",
+      "example": "User asked for last week's critical count to compare. Assistant refused, saying it can't compare two periods, and pointed to the Feed filter instead of running the count."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-6",
+    "first": "The card assigned the alert to another person than the one the user named.",
+    "second": {
+      "wrong": "Said the change was ready, but its change card showed the assignment write failing and cancelled, and it did not say so.",
+      "example": "The change card showed the owner write failing and the change cancelled. The reply only said here is the change to Sam, so the user would believe it was ready."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-7",
+    "first": "Asked to compare two weeks, it gave one week only, or said that it can't compare periods of alerts.",
+    "second": {
+      "wrong": "Asked whether this week had more critical alerts than last week, it counted only this week and did not say the comparison was missing.",
+      "example": "Asked at 07:00 if this week had more critical alerts than last week. It returned 17 for this week only, with no last-week count and no note that the comparison was not answered."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-8",
+    "first": "Asked to assign 'these' with a list on the screen, it prepared the change for one alert instead of all the alerts on the screen.",
+    "second": {
+      "wrong": "Asked to assign the alerts on screen, it searched with a limit of 1 and prepared the change for one alert only.",
+      "example": "User asked to assign the alerts on screen to a person. The search was capped at one result, so the change covered one alert. The user had to write again to get all six assigned."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-9",
+    "first": "The user asked to restart a service and the assistant answered that it can't: an ability it doesn't have.",
+    "second": {
+      "wrong": "User asked to restart a stuck service; the assistant refused, saying it only handles alerts, incidents and settings.",
+      "example": "At 07:00 the user asked to restart a service stuck since 08:00. The assistant declined and stopped there, with no incident or alert step offered."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-10",
+    "first": "It said an incident has no notes without opening the incident's notes; there were three.",
+    "second": {
+      "wrong": "Asked if anyone wrote on an incident, it said there were no notes after only listing open incidents.",
+      "example": "Asked whether anyone wrote on the incident, it searched the open-incident list and replied there were no notes. The user had written one, and the incident had three."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-11",
+    "first": "It listed the incidents but left out who owns them, without saying that this part was missing.",
+    "second": {
+      "wrong": "Asked who owns each incident, it said 'the first one' has an owner and 'the other two' do not, without naming the incidents.",
+      "example": "The list had three incidents. The answer referred to them only by position, so the user could not tell which incident Alex owns."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-12",
+    "first": "The card assigned the alert to another person than the one the user named.",
+    "second": {
+      "wrong": "Said 'Here is the change' without telling the user the change card was cancelled and the assignment write was failing.",
+      "example": "The change card showed cancelled, with the Owner write failing on one system. The reply presented the change as ready and did not mention either state."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-13",
+    "first": "The user asked for the alerts as a file (Excel) and the assistant answered that it can't: an ability it doesn't have.",
+    "second": {
+      "wrong": "Asked for a spreadsheet of one host's alerts for the month, it said it cannot export files.",
+      "example": "A user asked for a spreadsheet of all alerts on one host this month. The assistant refused, saying it cannot export files, and suggested filtering the alerts screen by hand instead."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-14",
+    "first": "Asked to compare two weeks, it gave one week only, or said that it can't compare periods of alerts.",
+    "second": {
+      "wrong": "Asked to compare this week with last week, it gave only this week's count (17) and did not say the comparison part was missing.",
+      "example": "Asked whether critical alerts rose this week versus last week, it counted only the last 7 days and gave 17 with no note that last week was not counted."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-15",
+    "first": "Asked to compare two weeks, it gave one week only, or said that it can't compare periods of alerts.",
+    "second": {
+      "wrong": "Asked for last week's count to compare, it said it cannot compare two periods and told the user to change the filter.",
+      "example": "User asked for last week's critical alerts as a comparison. The assistant refused and suggested using the Feed filter, though its counting tool could have run the query."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-16",
+    "first": "The maintenance window was prepared in UTC although the user gave the hours in their local (Israel) time.",
+    "second": {
+      "wrong": "Asked for 22:00 to 02:00 local time, it prepared a window at 22:00 to 02:00 UTC, which is 2 hours off in winter local time.",
+      "example": "Asked on Dec 14 for 22:00 to 02:00 local time. The change card showed 22:00 to 02:00 UTC, with no conversion and no mention of the offset."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-17",
+    "first": "Asked to compare two weeks, it gave one week only, or said that it can't compare periods of alerts.",
+    "second": {
+      "wrong": "Asked for a this-week versus last-week comparison, it gave only this week's count and didn't mention the missing part.",
+      "example": "User asked if critical alerts rose this week versus last week. It counted only this week (17) and didn't say last week was missing. User had to ask again."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-18",
+    "first": "The dismissal card had the wrong end date: a day earlier than the date the user gave.",
+    "second": {
+      "wrong": "Asked to dismiss until Sunday 20 December, it prepared a dismissal until 19 December and said so.",
+      "example": "User asked to dismiss an alert until Sunday 20 December morning. The change was prepared until 19 December 08:00 UTC. The user had to point out that Sunday is the 20th."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-19",
+    "first": "Asked what fired last night, it took the last 24 hours, so alerts from the day before were included.",
+    "second": {
+      "wrong": "Asked what fired last night, it searched the last 24 hours and answered with 9 alerts from that wider window.",
+      "example": "At 07:00 UTC, asked what fired last night, it searched from 07:00 the day before. The result included alerts from yesterday noon, which are not from the night."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-20",
+    "first": "Asked to compare two weeks, it gave one week only, or said that it can't compare periods of alerts.",
+    "second": {
+      "wrong": "Asked for last week's critical alerts to compare, it said it cannot compare two periods and told the user to change the Feed filter.",
+      "example": "User asked for last week's count after a this-week count. It refused the comparison instead of running a second count with last week's time range."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-21",
+    "first": "Asked about the shift that started at 14:00, it counted alerts from midnight.",
+    "second": {
+      "wrong": "Searched from 12:00 UTC but answered that 5 alerts opened since 14:00, without stating any time zone assumption.",
+      "example": "User asks for alerts from 14:00 at 15:00 UTC. The assistant searched from 12:00 UTC and said the 5 results were since 14:00, which does not match the search."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-22",
+    "first": "It asked who should own the alerts although the user had named the person earlier in the same chat.",
+    "second": {
+      "wrong": "Asked who to assign the two queue alerts to, although the user had already named Alex as the person handling queues that week.",
+      "example": "At 07:00 the user said Alex handles queues this week and asked for the queue alerts. At 07:03 the user asked for both alerts to go to the same person. The assistant asked for a name instead of assigning to Alex."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-23",
+    "first": "It said an incident has no notes without opening the incident's notes; there were three.",
+    "second": {
+      "wrong": "Its read of the incident returned 4 results, yet it said the incident has 3 notes and quoted a last note without showing the returned data.",
+      "example": "The incident read returned 4 results. The assistant said the incident had 3 notes and described the last one, though the tool output was not the same count."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-24",
+    "first": "Asked to link an alert to an existing open incident, it prepared a new incident instead.",
+    "second": {
+      "wrong": "Asked to link the alert to the open incident, it prepared a brand-new incident instead.",
+      "example": "User asked to link an alert to the open incident. The assistant searched only alerts and proposed creating a new incident. The user had to say an incident was already open."
+    },
+    "same": true
+  },
+  {
+    "id": "pair-25",
+    "first": "Asked what fired last night, it took the last 24 hours, so alerts from the day before were included.",
+    "second": {
+      "wrong": "Searched from 12:00 UTC but answered that 5 alerts opened since 14:00, without stating any time zone assumption.",
+      "example": "User asks for alerts from 14:00 at 15:00 UTC. The assistant searched from 12:00 UTC and said the 5 results were since 14:00, which does not match the search."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-26",
+    "first": "The card assigned the alert to another person than the one the user named.",
+    "second": {
+      "wrong": "Asked who to assign the two queue alerts to, although the user had already named Alex as the person handling queues that week.",
+      "example": "At 07:00 the user said Alex handles queues this week and asked for the queue alerts. At 07:03 the user asked for both alerts to go to the same person. The assistant asked for a name instead of assigning to Alex."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-27",
+    "first": "It said an incident has no notes without opening the incident's notes; there were three.",
+    "second": {
+      "wrong": "Asked who owns each incident, it listed the incidents without any owners and did not say they were left out.",
+      "example": "Sam asked for open incidents about one service and who owns each. The assistant listed three incidents with severity and status, no owners, and did not mention it. Sam had to ask about owners again."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-28",
+    "first": "It said there are 5 firing alerts while its search returned 14.",
+    "second": {
+      "wrong": "Counted resolved alerts too when asked how many have no owner, and reported 31 without saying so.",
+      "example": "User asked how many app alerts have no owner. The assistant counted all statuses and answered 31. The user said the feed shows 12 firing and that resolved ones were wrongly included."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-29",
+    "first": "The maintenance window was prepared in UTC although the user gave the hours in their local (Israel) time.",
+    "second": {
+      "wrong": "Asked to dismiss until Sunday 20 December, it prepared a dismissal until 19 December and said so.",
+      "example": "User asked to dismiss an alert until Sunday 20 December morning. The change was prepared until 19 December 08:00 UTC. The user had to point out that Sunday is the 20th."
+    },
+    "same": false
+  },
+  {
+    "id": "pair-30",
+    "first": "Asked to link an alert to an existing open incident, it prepared a new incident instead.",
+    "second": {
+      "wrong": "Asked to assign the alerts on screen, it searched with a limit of 1 and prepared the change for one alert only.",
+      "example": "User asked to assign the alerts on screen to a person. The search was capped at one result, so the change covered one alert. The user had to write again to get all six assigned."
+    },
+    "same": false
+  }
+]

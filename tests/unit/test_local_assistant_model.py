@@ -1,13 +1,14 @@
 """The local fake model speaks both assistant APIs through Keep's own model clients.
 
-Requirements: REV-79; assistant 4 and 11 (the local endpoint for both providers);
-plan A19 (fixture for the local journey).
+Requirements: REV-79, REV-80, REV-82, REV-84; assistant 4, 9, 11, 13 and 14 (the local
+endpoint for both providers, for the panel and the review service).
 """
 
 import asyncio
 import json
 import sys
 import threading
+from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -19,6 +20,8 @@ sys.path.insert(0, str(SCRIPTS))
 import local_assistant_model  # noqa: E402
 
 assistant = pytest.importorskip("keep.assistant.providers")
+from keep.assistant import chat_name, habits, memory, problems  # noqa: E402
+from keep.assistant.selection import NOTHING_SELECTED  # noqa: E402
 from keep.config import AssistantEndpoint  # noqa: E402
 
 ME = str(uuid4())
@@ -104,6 +107,24 @@ def test_assign_flow_searches_then_proposes_the_first_alerts_to_the_user(fake, p
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_assign_them_uses_the_selection_and_asks_without_one(fake, provider):
+    """Requirements: REV-80; assistant 2 and 4."""
+
+    def run(answer):
+        results = {"propose_alert_assign": lambda args: answer}
+        return asyncio.run(turn(provider, fake, "Assign them to me", results=results))
+
+    propose, done = run(result("propose_alert_assign", {"proposal": "p"}))
+    assert [(c.name, c.arguments) for c in propose.tool_calls] == [
+        ("propose_alert_assign", {"alert_ids": ["selected"], "assignee_id": ME})
+    ]
+    assert not done.tool_calls and "approve" in done.text
+    error = json.dumps({"tool": "propose_alert_assign", "error": NOTHING_SELECTED})
+    _, ask = run(error)
+    assert ask.text == "Which alerts do you mean?"
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
 def test_viewer_gets_no_change_and_counts_work(fake, provider):
     viewer_tools = [tool for tool in TOOLS if not tool["name"].startswith("propose_")]
     (refused,) = asyncio.run(turn(provider, fake, "assign 4 firing alerts to me", viewer_tools))
@@ -125,6 +146,79 @@ def test_failure_phrases_reach_the_client_as_model_failures(fake, provider):
     for phrase in ("fake:down", "fake:malformed"):
         with pytest.raises(assistant.ModelUnavailable):
             asyncio.run(turn(provider, fake, f"please {phrase}"))
+
+
+SAID = "My services are payments-api and checkout-api. How many alerts are firing?"
+
+
+def said(seq, text, chat="a"):
+    row = {"id": uuid4(), "chat_id": chat, "seq": seq, "role": "user", "text": text}
+    return {**row, "body": {"text": text}, "created_at": datetime(2026, 12, 15, 9, seq, tzinfo=UTC)}
+
+
+def review_call(base, system, question, tool):
+    """The one answer of a review service call, as keep.assistant.review asks for it."""
+    (reply, *_) = asyncio.run(
+        turn("openai", base, question, [tool], {tool["name"]: lambda args: result(tool["name"], 1)})
+    )
+    (answer,) = reply.tool_calls
+    assert answer.name == tool["name"]
+    return answer.arguments
+
+
+def test_the_review_service_gets_a_problem_and_a_learned_word(fake):
+    """Requirements: REV-82; assistant 14. Read by the service's own code, so the local
+    journey can show both on the page and in the panel."""
+    rows = [
+        said(0, SAID + " fake:wrong"),
+        said(2, "That's not it.\nfake:down"),
+        said(4, "fake:wrong"),
+    ]
+    chat, labels = problems.transcript(rows, [], 2, rows[-1]["created_at"])
+
+    def report(listed):
+        question = problems.question(chat, listed)
+        answer = review_call(fake, problems.PROMPT, question, problems.REPORT)
+        found = problems.entries(answer, "problems", problems.Found)
+        return problems.accepted(found, labels, 2, {row["number"] for row in listed})
+
+    (new,) = report([])
+    assert (new.number, new.messages) == (None, [rows[2]])
+    assert all(new.texts.values())
+    row = {"number": 7, "state": "fixed", "type": new.type, **new.texts}
+    assert [found.number for found in report([row])] == [7]
+
+    question, labels = habits.question([said(0, SAID), said(0, "Hello", "b"), said(2, SAID, "b")])
+    answer = review_call(fake, habits.PROMPT, question, habits.REPORT)
+    ((habit, chats),) = habits.accepted(habits.read(answer), labels)
+    assert (habit.word, habit.names) == ("My services", ["payments-api", "checkout-api"])
+    assert chats == {"a", "b"}
+
+
+def test_a_new_chat_gets_a_name_that_is_not_its_message(fake):
+    """Requirements: REV-84; assistant 9. A turn that fails still names its chat."""
+    asked = chat_name.messages("fake:down please, which alerts are firing?", "Alerts feed", 2)
+    (reply, *_) = asyncio.run(
+        turn("anthropic", fake, asked[0]["text"], [chat_name.TOOL], {"name_chat": lambda _: ""})
+    )
+    assert chat_name.name(reply) == "Fake name: fake:down please, which alerts"
+
+
+def test_asking_to_remember_saves_the_word(fake):
+    """Requirements: REV-82; assistant 13."""
+    asked = "Remember that my services are payments-api and checkout-api"
+    tools = [tool.spec() for tool in (memory.REMEMBER, memory.FORGET)]
+    saved, done = asyncio.run(
+        turn("anthropic", fake, asked, tools, {"remember": lambda args: result("remember", 1)})
+    )
+    (call,) = saved.tool_calls
+    given = memory.RememberArgs.model_validate(call.arguments)
+    assert (given.word, given.names) == ("my services", ["payments-api", "checkout-api"])
+    assert given.request in asked and not done.tool_calls
+    answer = review_call(
+        fake, memory.CHECK_PROMPT, memory.check_messages(asked)[0]["text"], memory.VERDICT
+    )
+    assert answer == {"remember": True, "forget": False}
 
 
 def test_unknown_requests_get_help_and_paths_404(fake):

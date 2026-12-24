@@ -155,14 +155,16 @@ def test_ui_profile_runs_the_four_ui_services_and_no_ingestion():
     assert refresh.index("Get-RunningProfile") < refresh.index("Import-Environment")
 
 
-def test_ui_profile_runtime_skips_kafka_and_starts_only_the_indexer():
-    """Plan A11 (D5, D8, D9): the UI branch of local-runtime.ps1."""
+def test_ui_profile_runtime_skips_kafka_and_starts_the_indexer_and_review_service():
+    """Plan A11 (D5, D8, D9): the UI branch of local-runtime.ps1; REV-82: both profiles
+    run the assistant's review service."""
     roles = re.search(
         r"^\$profileRoles = @\{ full=@\(([^)]*)\); ui=@\(([^)]*)\) \}", RUNTIME, re.MULTILINE
     )
     assert roles, "$profileRoles is not declared"
-    assert re.findall(r"'([^']+)'", roles.group(1)) == ["source", "indexer", "correlation"]
-    assert re.findall(r"'([^']+)'", roles.group(2)) == ["indexer"]
+    full, ui = (re.findall(r"'([^']+)'", group) for group in roles.groups())
+    assert full == ["source", "indexer", "correlation", "assistant_review"]
+    assert ui == ["indexer", "assistant_review"]
     cutover = next(line for line in RUNTIME.splitlines() if "require-kafka-cutover" in line)
     assert cutover.strip().startswith("if ($profileName -eq 'full')")
     assert "scripts/local_runtime.py probe --without-kafka" in RUNTIME

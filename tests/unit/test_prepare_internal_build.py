@@ -159,13 +159,15 @@ def test_native_poetry_accepts_mirror_lock_without_resolution(tmp_path):
     build.relock(context, INDEX, "https://git.example.test/keep")
 
 
-def test_unsupported_poetry_version_is_rejected_before_staged_changes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("found", ["2.3.0", "2.4.0", "3.0.0"])
+def test_unsupported_poetry_version_is_rejected_before_staged_changes(tmp_path, monkeypatch, found):
+    """Requirements: REV-89 (any Poetry from 2.3.1 up to, not including, 2.4)."""
     source, context = make_source(tmp_path)
     build.stage(source.parent, source.name, context)
     project = (context / "pyproject.toml").read_bytes()
     lock = (context / "poetry.lock").read_bytes()
-    monkeypatch.setattr(build, "version", lambda name: "3.0.0")
-    with pytest.raises(ValueError, match="exactly Poetry 2.3.1"):
+    monkeypatch.setattr(build, "version", lambda name: found)
+    with pytest.raises(ValueError, match="requires Poetry 2.3"):
         build.relock(context, INDEX, "https://git.example.test/keep")
     assert (context / "pyproject.toml").read_bytes() == project
     assert (context / "poetry.lock").read_bytes() == lock

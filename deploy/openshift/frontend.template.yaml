@@ -15,7 +15,7 @@ parameters:
     description: Verified immutable image digest, sha256 followed by colon and 64 hex digits
   - name: API_INTERNAL_URL
     required: true
-    description: Trusted internal API HTTP(S) origin; must equal image build argument KEEP_BACKEND_URL
+    description: Trusted internal API HTTP(S) origin without credentials, read at run time as KEEP_BACKEND_URL; responses show it
   - name: REPLICAS
     required: true
     description: Qualified frontend replica allocation as a positive integer
@@ -50,8 +50,6 @@ objects:
           labels:
             app: keep-frontend
             app.kubernetes.io/part-of: keep
-          annotations:
-            keep.io/api-build-origin: ${API_INTERNAL_URL}
         spec:
           serviceAccountName: ${SERVICE_ACCOUNT}
           automountServiceAccountToken: false

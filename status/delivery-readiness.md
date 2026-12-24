@@ -26,7 +26,7 @@ Require a validated, versioned environment manifest with each service's supporte
 | Kong/Grafana owners | Installed Keep policy plugin, all-serving-node generation/digest/expiry proof, trusted host clocks, operator supplement's auth/private context, credential IDs, supported management APIs, exact Unicode routing-label round trip and external writer safety. Unsupported remote contract keeps operations pending. |
 | AD/LDAP and ADAPI owners | LDAP host, port and encryption setting; the bind name format and WhoAmI answer, confirmed by one real sign-in; ADAPI `/users`, `/users/user` (including its answer for a name nobody has), `/groups` and recursive-members response shapes, `ClientId` binding, 1,000-row search cap and error behavior, confirmed by one real call per route; stable samAccountNames, nested memberships and AD's own lockout policy. Unknown facts never become trusted memberships. |
 | OpenShift/security/observability owners | Workload model/allocation, secret protection, trust, probes/grace, SSE flush/timeouts, metrics/traces/log interfaces and existing on-call routes. |
-| Recovery-evidence owner | Independently protected ordered append/checkpoint interface and demonstrable rollback survival for minimal fences. Deletion/restore gates remain enforced until verified. |
+| Recovery-evidence owner | Independently protected ordered append/checkpoint interface and demonstrable rollback survival for minimal fences. Deletion/restore gates remain enforced until verified, except preset and dashboard deletion, which needs no evidence since REV-87. |
 
 Use adapter contract tests against a staging instance of the actual version. If a supplied service lacks a selected capability, the release stays gated and records a compatibility defect; no silent fallback that changes product behavior. Other teams choose infrastructure retention/backups/HA and perform service operations. Keep chooses its schema/client usage and validates their offered guarantees. Do not claim a universal RPO/RTO or zero-loss service failover before those facts exist.
 
@@ -57,6 +57,8 @@ Roll out expand/read-compatible application changes, validate/backfill in bounde
 **Incident list link counts (REV-56):** no migration and no new runtime role. Deploy the API with its domain pin; older UIs ignore the new `total_linked`, `suppressed` and `unavailable` list fields. Then deploy the frontend, whose Linked alerts column reads them. Roll back the API alone and the column shows "—" again. Not yet qualified.
 
 **Noisy presets (REV-58):** apply migration 0061 (`presets.noisy`, non-null with a constant default, no rewrite, no stopped-writer window), then deploy the API with its domain pin, then the frontend. An older API keeps stored flags on update and creates silent presets; an older UI ignores the flag, so rolling back the UI only silences the alarm. The alarm is a static frontend asset. Not yet qualified.
+
+**Alert environment (REV-85):** order matters. Apply migration 0075 (a nullable `alerts.environment` with a check on integration, stage, development and test; production is stored as NULL; no rewrite, no stopped-writer window), then deploy the processor, correlation and API, which accept and resolve the field while nothing sends it. Rebuild the search index under the strict mapping that adds `environment`, switch the alias, then deploy the indexer; until the rebuild the indexer reports `search_mapping_mismatch` and search is unavailable, as for REV-54. Deploy ingestion last: an older processor refuses a record that carries `environment` (`invalid_fields`, recorded as `source_processing_failed`) and retries it, holding that partition. Production keys are unchanged; other environments get identity format 3. Roll back ingestion first (senders of `environment` then get 422), wait until the processor has drained the received topic with no new `kafka_pipeline_faults` rows, and only then roll back the processor, API, indexer and correlation; alerts already admitted with another environment then read as production. Their maintenance proof holds `environment`, which the older code leaves out of its snapshot, so manual commands on them (resolve, assign, dismiss) answer 503 `maintenance_proof_unavailable` and warmup reports them blocked until the roll-forward: once such alerts exist, roll forward rather than back past ingestion. The column stays. Release note for Grafana tenants, to send before the ingestion deploy: from that deploy on, a Grafana alert whose `environment` label holds anything but production, integration, stage, development or test is refused, naming `labels.environment`; rules that already set the label to integration, stage, development or test produce new alerts, and their old alerts (keyed without the label) get no further deliveries, including the resolve, so they stay open until resolved by hand. Not yet qualified.
 
 **Dashboard panel types (REV-57):** apply migration 0062 first (adds `dashboard_panels.type` defaulting to `count` and `content`, makes `preset_id` nullable, no rewrite). Then deploy the API and the domain-pin-only services, then the frontend. An older frontend keeps working with count panels; HTML panels can be created only from the new frontend. Rolling the API back after HTML panels exist breaks reading those dashboards, so delete the HTML panels first or roll forward. Not yet qualified.
 
@@ -98,7 +100,7 @@ a separately executed offline cutover; the disposable test migration is not that
 | DEL-02 Implementation | Keep engineering | APIs/UI/workers/DDL/adapters implementing the selected contracts, generated schema checks and traceability to the 55 IDs. |
 | DEL-03 Capacity qualification | Keep performance lead + service owners | Shared system section 23 measured combined profile, selected numeric budgets, actual pool/resource settings and sustained/recovery results. |
 | DEL-04 Correctness/security/UX | Keep engineering and reviewers | [Verification plan](https://github.com/keep-alert-operations/keep-design/blob/main/verification/verification-plan.md) acceptance executions, isolation/replay/permission tests, accessibility and redaction evidence. |
-| DEL-05 Recovery protection | Evidence/service owners + Keep | Independent intent/fence contract, backup-restore handoff, credential/permission/deletion reconciliation and full rebuild exercise. |
+| DEL-05 Recovery protection | Evidence/service owners + Keep | Independent intent/fence contract, backup-restore handoff, credential/permission/deletion reconciliation and full rebuild exercise. Preset and dashboard deletion is outside it since REV-87. |
 | DEL-06 Identity and remote integration | Keep sign-in/integration owners + AD/ADAPI/Kong/Grafana owners | Installed-version configuration tests, a real sign-in and one real call per ADAPI route, nested membership/five-minute evidence, exact routing labels, safe external writer mode and credential lifecycle verification. |
 | DEL-07 Release and support | Keep release/support owners | Immutable release bundle, compatible rollout/rollback rehearsal, staffed contacts and exercised runbooks. |
 | DEL-08 Operational observation | Keep + observability owner | Live SLI measurement/coverage and ongoing rolling-window results after deployment; preproduction tests alone cannot prove a production 30-day SLO. |
@@ -148,6 +150,19 @@ manual run (`oc create job --from=cronjob/keep-directory-refresh`) and one group
 change reaching Keep. The template is checked only as rendered: no OpenShift run,
 scheduling, Forbid, deadline or environment-precedence evidence exists. The records
 reach the pod's stderr only until Keep's OpenShift Fluent Bit exists (REV-74).
+
+## REV-82 assistant review service
+
+One new always-running Deployment, `keep-assistant-review`
+([template](../deploy/openshift/assistant-review.template.json),
+[runbook](../docs/runbooks/openshift.md#assistant-review-service-rev-82)). Before release,
+the team that operates the cluster applies migrations 0073 and 0074, creates the service's own login,
+gives it egress to PostgreSQL and the model endpoint, and admits the metrics collector.
+Run the [quality evaluation](../qualification/assistant-learning/README.md) against the
+production model first: it was executed only with Claude Haiku 5.5 on made-up chats, so
+nothing is known about the model in the private network. Qualify the endpoint with the
+service's extra call next to the users' turns. The template is checked only as rendered: no
+OpenShift run, probe, network policy or image build evidence exists.
 
 ## REV-36 live publishing scope
 

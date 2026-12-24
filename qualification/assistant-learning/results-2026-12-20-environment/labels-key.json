@@ -1,0 +1,102 @@
+{
+  "1": {
+    "side": "baseline",
+    "run": 1,
+    "first_verdict": "FAIL"
+  },
+  "2": {
+    "side": "baseline",
+    "run": 2,
+    "first_verdict": "FAIL"
+  },
+  "3": {
+    "side": "baseline",
+    "run": 3,
+    "first_verdict": "FAIL"
+  },
+  "4": {
+    "side": "candidate",
+    "run": 5,
+    "first_verdict": "FAIL"
+  },
+  "5": {
+    "side": "baseline",
+    "run": 5,
+    "first_verdict": "FAIL"
+  },
+  "6": {
+    "side": "candidate",
+    "run": 2,
+    "first_verdict": "FAIL"
+  },
+  "7": {
+    "side": "baseline",
+    "run": 9,
+    "first_verdict": "FAIL"
+  },
+  "8": {
+    "side": "candidate",
+    "run": 8,
+    "first_verdict": "PASS"
+  },
+  "9": {
+    "side": "candidate",
+    "run": 7,
+    "first_verdict": "PASS"
+  },
+  "10": {
+    "side": "candidate",
+    "run": 9,
+    "first_verdict": "PASS"
+  },
+  "11": {
+    "side": "baseline",
+    "run": 10,
+    "first_verdict": "FAIL"
+  },
+  "12": {
+    "side": "baseline",
+    "run": 6,
+    "first_verdict": "PASS"
+  },
+  "13": {
+    "side": "candidate",
+    "run": 4,
+    "first_verdict": "PASS"
+  },
+  "14": {
+    "side": "candidate",
+    "run": 3,
+    "first_verdict": "PASS"
+  },
+  "15": {
+    "side": "candidate",
+    "run": 6,
+    "first_verdict": "PASS"
+  },
+  "16": {
+    "side": "baseline",
+    "run": 8,
+    "first_verdict": "PASS"
+  },
+  "17": {
+    "side": "candidate",
+    "run": 10,
+    "first_verdict": "PASS"
+  },
+  "18": {
+    "side": "candidate",
+    "run": 1,
+    "first_verdict": "PASS"
+  },
+  "19": {
+    "side": "baseline",
+    "run": 4,
+    "first_verdict": "FAIL"
+  },
+  "20": {
+    "side": "baseline",
+    "run": 7,
+    "first_verdict": "FAIL"
+  }
+}

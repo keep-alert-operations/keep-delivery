@@ -17,7 +17,7 @@ capability gates, or authorize production deployment. Consult
 
 ## Prerequisites and configuration
 
-Install Python 3.13, `Poetry 2.3.1`, Node.js 22.17 or newer, npm, and PowerShell 7 through approved
+Install Python 3.13, Poetry 2.3 (2.3.1 or newer), Node.js 22.17 or newer, npm, and PowerShell 7 through approved
 development tooling. The scripts use the committed `poetry.lock` and
 `../keep-frontend/package-lock.json`. They do not install or administer shared PostgreSQL,
 Kafka, Elasticsearch, Redis, LDAP, ADAPI, Kong or Grafana services.
@@ -35,7 +35,8 @@ terminal transcripts. Scripts report missing variable names without echoing valu
 | `KEEP_DEPLOYMENT_EPOCH` | Supplied deployment/recovery epoch; do not casually change it on restart. |
 | `KEEP_PUBLIC_ORIGIN` | Exact browser HTTPS origin. Local example: `https://localhost:3443`, without trailing slash. |
 | `KEEP_CAPACITY_PROFILE` | Absolute path to the reviewed application capacity profile. |
-| `KEEP_BACKEND_URL` | Trusted API origin for the Next.js development proxy; local example: `http://127.0.0.1:8000`. Never include credentials. |
+| `KEEP_BACKEND_URL` | Trusted API origin that the frontend forwards `/api` and `/auth` to; local example: `http://127.0.0.1:8000`. Never include credentials: responses show this address. |
+| `KEEP_CEL_COMPILE_TIMEOUT_SECONDS` | Optional. How long compiling one CEL expression may take, from 0.5 to 10 seconds; the default is 1 on Linux and 3 on Windows (REV-89). Any other value stops the API, processor, correlation and indexer at startup. |
 | `KEEP_DEV_TLS_CERTIFICATE`, `KEEP_DEV_TLS_KEY` | Local HTTPS certificate and private-key paths for the frontend development server. The certificate must cover the selected local hostname and be trusted by the browser. |
 
 `KEEP_ENVIRONMENT=development` and the absolute path to
@@ -49,7 +50,8 @@ page look successful.
 For real human sign-in (REV-73), supply the LDAP bind settings `KEEP_LDAP_HOST`,
 `KEEP_LDAP_PORT`, `KEEP_LDAP_USE_TLS`, optional `KEEP_LDAP_CA_FILE` and
 `KEEP_LDAP_BIND_FORMAT` (for example `{username}@corp.example`); the ADAPI binding
-`KEEP_ADAPI_URL` and the secret `KEEP_ADAPI_CLIENT_ID`; and the super-admin group's
+`KEEP_ADAPI_URL`, the secret `KEEP_ADAPI_CLIENT_ID` and, when ADAPI's certificate comes
+from a private CA, `KEEP_ADAPI_CA_FILE` (REV-89); and the super-admin group's
 samAccountName in `KEEP_SUPERADMIN_GROUP`. `KEEP_ADAPI_LOOKUP_BATCH` and
 `KEEP_ADAPI_SEARCH_CACHE_TTL_SECONDS` have defaults (50 and 7200). The settings are
 defined in [identity configuration 3 and 6](https://github.com/keep-alert-operations/keep-design/blob/main/specs/spec-identity-configuration.md#3-username-and-password-authentication).
@@ -191,7 +193,7 @@ each variable only to isolated local services:
 | `KEEP_TEST_DATABASE_URL` | Required. The caller-owned migrated database shared by session-scoped cases. |
 | `KEEP_IDENTITY_TEST_ADMIN_URL` | A role with CREATE DATABASE on an isolated cluster. Search, pipeline, correlation, visibility, cutover and identity-session cases (unit and integration) create and drop their own `keep_pipeline_test_*` database per test. |
 | `KEEP_MAINTENANCE_TEST_ADMIN_URL` | The same privilege, for module-scoped `keep_maintenance_test_*` databases (maintenance, restore fencing, alert detail). Falls back to `KEEP_IDENTITY_TEST_ADMIN_URL`. |
-| `KEEP_TEST_ELASTICSEARCH_URL` | An isolated unauthenticated Elasticsearch 9.0, for example `http://127.0.0.1:59201`. Cases create and delete their own uniquely prefixed indices. |
+| `KEEP_TEST_ELASTICSEARCH_URL` | An isolated unauthenticated Elasticsearch 8 or 9, for example `http://127.0.0.1:59201`. Cases create and delete their own uniquely prefixed indices. |
 | `KEEP_TEST_KAFKA_BOOTSTRAP` | An isolated Kafka 4.0 configured like the [local Compose definition](../../deploy/local/compose.yaml), including its INTERNAL listener and `kafka` hostname. Cases use unique topic and group names. |
 | `KEEP_TEST_LOCAL_KONG=1` | The Kong policy cases, against the configured [local v2](../local-v2.md) Kong. |
 
@@ -246,8 +248,83 @@ product decisions. Procedures and automated coverage below were inspected in
 source; their presence is not an executed pass. The setup task ran only the
 checks listed in its [validation report](../../qualification/agent-verification-setup-2026-10-12.md).
 
-### One command and the finish gate
+### Run smoke on GitHub (the default)
 
+**User decision, 2026-12-10:** smoke runs on GitHub Actions, not on the developer's
+computer, where the full stack takes half the memory. `scripts/smoke_remote.py`
+uploads the work to test, starts the whole stack from empty on a throwaway Linux
+machine, runs S1–S4 there with a real Chrome, and brings the report back. Sessions
+don't wait for each other. The job took about four minutes on 2026-12-10.
+
+Run it after an app change, before you finish. Name every checkout of the task folder
+that you changed: the folder is `.wt/<task>/` for worktrees, or the workspace root for
+the main checkouts. Uncommitted edits are included, so no commit or pushed branch is
+needed:
+
+```powershell
+<workspace>\keep-delivery\.venv\Scripts\python.exe <workspace>\keep-delivery\scripts\smoke_remote.py run --workspace "<workspace>" --checkout "<workspace>\.wt\<task>\keep-api" --checkout "<workspace>\.wt\<task>\keep-domain"
+```
+
+Changes in two folders need two runs, one per folder. In a Claude Code session the
+[finish gate](#the-finish-gate) names the exact command for each folder; bootstrap
+allows `smoke_remote.py run` and `wait` without a prompt. Keep the form above, with
+no `&` and no quotes around the interpreter and script: Claude Code never matches a
+wildcard allow rule against a command that starts with `&` (checked with CLI
+2.1.220 on 2026-12-11). If the workspace path needs quotes (spaces), the gate names
+`& "..."` instead, bootstrap adds no rule for it, and each run asks for permission.
+Agents pass it to the
+PowerShell tool exactly as the gate names it, with `run_in_background`, and finish
+after it ends. In headless trials on 2026-12-11, agents given only the command ran
+it with Bash, or added `&` and quotes in PowerShell, and both were denied; the gate
+now says which tool and form to use. It ends with a results
+table in about five minutes. If you changed app code only through shell commands (a
+formatter, generated code, `git apply`), the gate doesn't ask: run it yourself.
+It needs Git and a signed-in `gh` with write access to the repositories.
+
+In a headless `claude -p` session, run it in the foreground instead, with the
+PowerShell tool's longest timeout (600000 ms). `claude -p` exits when the agent ends
+its turn and stops its background tasks with it: on 2026-12-11 a background run was
+killed ten seconds in, before it reached GitHub, while the gate let the session stop
+because the client was still alive. Interactive sessions (the desktop app or the
+`claude` terminal) keep background tasks running and tell the agent when they end.
+
+- **What is tested.** The named checkouts as they are on disk, with GitHub `main` for
+  every other repository. `stack_includes_change: yes` means the runner proved it ran
+  exactly that content: the same commits and fingerprints, every Python package
+  installed from its checkout, and the migrations applied. `--main` instead of
+  `--checkout` tests GitHub `main` as it is.
+- **What becomes public.** The repositories are public. The command uploads one commit
+  with the checkout's tracked files to the hidden ref `refs/smoke/<run_id>` and deletes
+  the ref afterwards; GitHub can still serve the commit to someone who has its ID.
+  Local commit history, ignored files and author names are not uploaded. It refuses
+  untracked app files: `git add` the ones that belong to the change. Never put a secret
+  in a tracked file. Job logs and artifacts are public too; the runner publishes a
+  fixed list of files and replaces its generated credentials with `[redacted]`.
+- **One task folder per run.** Related changes are tested together, so the command
+  stops when another checkout in the same `.wt/<task>/` folder has unmerged work that
+  `--checkout` doesn't name. Use `--without <path>` to leave one out on purpose.
+- **Results.** Exit 0 means passed, 1 failed or partial, 2 blocked or refused. The
+  report is `<workspace>/keep-delivery/.local/smoke/reports/<run_id>.json`
+  (`source: github`). Service logs, Playwright results and failure screenshots are in
+  `.local/smoke/remote/<run_id>/`; the table links the GitHub job, whose files GitHub
+  keeps for seven days.
+- **A failure.** `failed stage` names the part of the startup that broke, with its log.
+  Stages from the container start on count as `failed`, because the change can break
+  them. Read that log and the service's `*.err.log` first. `blocked` means GitHub, a
+  download or the network: run the command again later. Don't start the local stack
+  instead.
+- **An interrupted command.** `smoke_remote.py wait --workspace "<workspace>" --run-id
+  <run_id>` picks the run up again.
+- **How it works.** `.github/workflows/smoke.yml` runs `scripts/ci_stack.py`, the Linux
+  counterpart of the Windows launchers. When a launcher gains or changes a service,
+  port or setup step, change `ci_stack.py` with it; `tests/unit/test_ci_stack.py`
+  compares the two. The workflow checks requests and publishes results with the code on
+  `main`, and starts the stack with the keep-delivery under test.
+
+### Run smoke locally
+
+Use the local run only for a manual check on a stack that already runs, or when the
+user asks for it. It tests the main checkouts the stack runs from, never a worktree.
 `scripts/smoke.py` runs S1–S4 below against the running local stack, in order, and
 writes a report. Run it from the stack's own `keep-delivery`, the checkout whose
 `.local/` and dev server form the running stack:
@@ -283,34 +360,67 @@ writes a report. Run it from the stack's own `keep-delivery`, the checkout whose
   already has an active incident: five or six alerts and one incident, each named
   with the run ID.
 
-**The finish gate.** `python scripts/workspace.py bootstrap` installs three things
-at the workspace root from `workspace/.claude/`:
+### The finish gate
 
-- the `smoke-runner` subagent (`.claude/agents/smoke-runner.md`: Haiku, PowerShell
-  and Read only, runs the command above once and returns its table);
+`python scripts/workspace.py bootstrap` installs three things at the workspace root
+from `workspace/.claude/`:
+
 - the `scripts/smoke_gate.py` hooks in `.claude/settings.json`;
-- an allow rule for the exact command above in `.claude/settings.local.json`.
+- allow rules in `.claude/settings.local.json` for `smoke_remote.py run` and `wait`
+  with any arguments (named without `&`, as above), and for the exact local command;
+- the `smoke-runner` subagent (`.claude/agents/smoke-runner.md`: Haiku, PowerShell
+  and Read only, runs the local command once and returns its table), for local runs.
 
 In a Claude Code session opened at the workspace root (not inside one repository):
 
-- The gate records each app repo checkout's content fingerprint when the session
-  starts (main checkouts) or when a tool call first names it (worktrees such as
-  `.wt/<task>/<repo>`). Any content change counts as an app change except
-  `*.md`, `docs/`, `.github/` and `.claude/`, and in delivery `workspace/`,
-  `status/` and `qualification/`. `keep-design` is never an app repository.
-- After an app change, finishing is blocked until a report covers the current
-  content and its `run_id` appears in a finished `smoke-runner` subagent of the
-  session that ran on Haiku. The block message names the subagent and the command.
-- While the subagent runs, a stop is allowed. A passed report allows finishing; a
-  failed, partial or blocked one sends the agent back once to handle it.
-- A missing run blocks every stop, except once per code state when the agent is
+- **What counts.** The gate records each app repo checkout's content fingerprint
+  when the session starts (main checkouts) or when a tool call first names it
+  (worktrees such as `.wt/<task>/<repo>`). It counts only checkouts this session
+  changed with its Edit, Write, MultiEdit or NotebookEdit tools, in a file git doesn't
+  ignore: before the first such call on a file the gate records the file's content
+  (or that it doesn't exist), and at the stop a checkout counts only when one of
+  those files differs from it. So a call that failed or was denied, and an edit
+  undone later, count nothing; an unreadable file or a removed checkout counts as
+  changed. Any content change counts as an app change except `*.md`, `docs/`,
+  `.github/` and `.claude/`, and in delivery `workspace/`, `status/` and
+  `qualification/`. `keep-design` is never an app repository.
+- **What doesn't.** Content changed by a pull, by another session, or only through
+  shell commands never blocks; the user sees one notice per session about it, and
+  the agent doesn't. So an agent that changed app code only through shell commands
+  runs the GitHub smoke itself: the gate doesn't ask.
+- **What it asks for.** The changed checkouts are grouped by task folder
+  (`.wt/<task>/` or the workspace root). The block message names one
+  `smoke_remote.py run` command per folder, with a `--checkout` for each changed
+  checkout, and each folder needs its own covering run.
+- **What covers a folder.** A report in `.local/smoke/reports/` with
+  `source: github` whose checkout rows hold the current fingerprints, that passed with
+  `stack_includes_change: yes`. A remote run needs no subagent. For the main checkouts
+  a local report also counts when its `run_id` appears in a finished `smoke-runner`
+  subagent of the session that ran on Haiku; the local stack can't test a worktree.
+- **While a run is in progress**, a stop is allowed without counting: a
+  `smoke_remote.py` client whose record `.local/smoke/remote/<run_id>.json` names a
+  live process and is younger than the 40-minute wait limit, or for the main
+  checkouts a running `smoke-runner` or a live local smoke lock. When the client was
+  stopped, the block message names `smoke_remote.py wait` for its run. A headless
+  `claude -p` session ends with its turn and kills such a run, so it runs the command
+  in the foreground (see [Run smoke on GitHub](#run-smoke-on-github-the-default)).
+- **Results.** A passed report allows finishing; a failed, partial or blocked one
+  sends the agent back once to handle it.
+- **A removed checkout.** An edited checkout that no longer exists, such as a
+  worktree removed after the work, counts as tested when a passing GitHub run during
+  the session tested changed content of it, or such a run is still live. Otherwise
+  the agent is sent back once.
+- **A missing run** blocks every stop, except once per code state when the agent is
   waiting for the user's answer: its last message says so, or the app's wrap_up is
   blocked on the user. A follow-up question at the end of a finished report doesn't
-  count. After five blocks in one code state the gate lets
-  the stop through with a message, so a broken stack can't trap a session.
+  count. After five blocks in the session, across code states, the gate lets that
+  stop and every later one through, with one message, so a broken setup can't trap
+  a session.
 - Committing tested content keeps it covered. A change to the fingerprint
   algorithm (`ALGORITHM_VERSION` in `scripts/smoke_state.py`) invalidates older
-  reports. A missing gate script never blocks.
+  reports. A missing gate script never blocks, and a session file from an older gate
+  counts nothing until the session's next edit; checkouts the previous gate marked
+  as edited (before it recorded files) still count.
 
 ### Environment, startup and readiness
 
@@ -366,10 +476,10 @@ For UI work alone, the UI profile starts about half the stack:
 ```
 
 It runs PostgreSQL, Elasticsearch, Redis, OpenLDAP, the mock ADAPI, the Product API,
-the UI and the indexer, and stops (never removes) every other Compose service, the
-Ingestion API, the source and correlation workers and local v2. The API and indexer
-run without Kafka or log shipping; search follows UI edits through PostgreSQL
-reconciliation. Sending alerts, correlation, operator changes, Grafana panels, logs
+the UI, the indexer and the assistant's review service, and stops (never removes) every
+other Compose service, the Ingestion API, the source and correlation workers and local
+v2. The API, the indexer and the review service run without Kafka or log shipping;
+search follows UI edits through PostgreSQL reconciliation. Sending alerts, correlation, operator changes, Grafana panels, logs
 and metrics do not work, and the smoke baseline needs the full profile (on the UI
 profile it reports `blocked`): readiness there means sign-in and the alert list.
 Start without `-Profile` switches back. Status prints the running profile;
@@ -432,7 +542,7 @@ retention cases in the [verification plan](../../../keep-design/verification/ver
 For affected layouts, repeat the relevant journey at a narrow viewport and with
 keyboard interaction, using the existing UI acceptance requirements.
 
-Use [the one command](#one-command-and-the-finish-gate) for the baseline. To
+Use [a GitHub run](#run-smoke-on-github-the-default) for the baseline. To
 diagnose one scenario, run its parts by hand, serially: S1, S2, the S3 browser
 spec and S4 from the stack's `keep-frontend`, and the S3 helper from its
 `keep-delivery` after the v2 setup prerequisites. Restore prior opt-in variable
@@ -469,7 +579,7 @@ the database.
 | Python repositories | Owned CI runs Poetry lock/install, Ruff, unit tests and wheel build; migrations CI additionally provisions PostgreSQL and runs its tests. | Run changed repository checks and affected shared-package consumers; service CI is not system E2E. |
 | Delivery | CI bootstraps pinned siblings and runs contract, boundary and document checks; `verify.ps1` provides Unit/Build/Browser/Database/BrowserReal. | Use affected PG/Kafka/search integration cases, explicit isolated bindings and real entry points. `All` can skip Database/BrowserReal and does not establish S1–S4. |
 | Frontend | CI runs generation/drift, format, typecheck and build; `npm test` has controlled-route browser scenarios for alerts, incidents, navigation, dashboards/presets and access loss. | CI currently does not run Playwright. Run affected browser files locally plus S1–S4; mocked routes cannot establish persistence or real authentication. Keep local opt-ins unset for the controlled suite. |
-| Real local stack | `scripts/smoke.py` runs the opt-in S1–S4 suites and the S3 helper in order; the finish gate requires it after app changes. | Outside default CI. It tests the running stack as is, and the report says whether that includes the change. BrowserReal seeds through the source step without a broker or real sign-in. |
+| Full stack | `scripts/smoke_remote.py` runs S1–S4 on a GitHub runner for unmerged work; `scripts/smoke.py` runs the same suites on a running local stack. | Started on demand, not by pushes or pull requests. The report says whether the stack included the change. BrowserReal seeds through the source step without a broker or real sign-in. |
 | Release qualification | Existing capability, replay, recovery, capacity and private-integration cases in design/delivery. | Smoke is not release qualification; preserve all existing gates, deferred-worker corrections and stronger regression requirements. |
 
 When shared commands/domain/auth/contracts change, broaden to affected producers,
@@ -480,10 +590,7 @@ browser journey. Dashboards/presets add save/reload, count correctness, draft/co
 and relevant responsive checks when affected. Serialize heavy CEL, builds and
 browser suites. Documentation-only work uses document/context/import checks.
 
-Smallest follow-up: add a reviewed CI/browser environment with isolated data if
-CI smoke is requested.
-This setup does not install a framework, provision CI services or claim those gaps
-are fixed. See [engineering policies](../agent-workflows.md#documentation-and-verification)
+See [engineering policies](../agent-workflows.md#documentation-and-verification)
 for the binding selection and repair rules.
 
 ### Pipeline load comparison (before/after)
@@ -604,18 +711,22 @@ action. Neither old passing evidence nor a documented procedure verifies new cod
 ## Frontend image and OpenShift artifact
 
 The [frontend Dockerfile](https://github.com/keep-alert-operations/keep-frontend/blob/main/Dockerfile) builds standalone Next.js output.
-Supply `KEEP_BACKEND_URL` as a **build argument** containing the trusted internal
-API origin. Next.js resolves its rewrites during the build; changing a runtime
-environment variable does not rewrite an already-built image's API routing.
+The image contains no API address. The container reads `KEEP_BACKEND_URL`, the trusted
+internal API origin, on every request (REV-89), so one image serves every environment.
 
 ```powershell
 # From keep-frontend; supply private dependency access as described in workspace setup.
-docker build --secret id=github_token,env=KEEP_REPOSITORIES_TOKEN --build-arg KEEP_BACKEND_URL='<supplied trusted internal API origin>' --tag '<local image name>' .
+docker build --secret id=github_token,env=KEEP_REPOSITORIES_TOKEN --tag '<local image name>' .
 ```
 
 This is a local build command, not a publish or deployment instruction. The Node
-image tag is a development selection. Release CI must verify the complete image,
-record its immutable digest/SBOM/scan results, and bind it to the intended API origin.
+image tag is a development selection. Release CI must verify the complete image and
+record its immutable digest/SBOM/scan results.
+
+A missing `KEEP_BACKEND_URL` makes `/api` and `/auth` answer 404; an address that isn't
+plain HTTP(S), or that contains credentials, makes them answer 500 with a log line.
+Next.js puts the forwarded address in the `x-middleware-rewrite` response header, so
+browsers can see the internal API address (accepted in REV-89).
 If the approved gateway routes `/api` and `/auth` directly, review that routing
 contract explicitly; do not silently rely on an unconfigured Next.js proxy.
 
@@ -623,8 +734,8 @@ The [frontend OpenShift template](../../deploy/openshift/frontend.template.yaml)
 contains only a Deployment and ClusterIP Service. Every image, replica and resource
 input is required; no company allocation is invented. `FRONTEND_IMAGE_REPOSITORY`
 plus `FRONTEND_IMAGE_DIGEST` must resolve to an approved `repository@sha256:<64 hex>`
-image. `API_INTERNAL_URL` must exactly match its `KEEP_BACKEND_URL` build argument;
-the template uses that exact variable name and records the binding annotation.
+image. `API_INTERNAL_URL` becomes the container's `KEEP_BACKEND_URL`; changing it needs
+a restart, not a new image.
 
 Supply qualified replica count, CPU/memory/ephemeral-storage requests and limits,
 and bounded temporary/cache volume sizes through a reviewed parameter file. Local

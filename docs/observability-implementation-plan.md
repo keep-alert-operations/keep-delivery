@@ -973,7 +973,7 @@ the design; the rest are my starting values to tune.
 | Retention gap, topic identity changed, coordinate conflict (possible accepted-data loss or unknown proof) * | Immediate |
 | A partition held at one offset, or a proof gap, for over 1 minute * | Urgent |
 | Operator operation pending or needing attention for over 15 minutes * | Warning |
-| Clock offset over 100 ms / over 1 s; evidence older than 60 s * | Warning / urgent |
+| Clock offset over 100 ms / over 1 s; evidence older than 120 s (REV-89) * | Warning / urgent |
 | Worker not ready over 2 minutes; transport restarting repeatedly | Urgent |
 | Consumer lag or oldest unapplied age growing for 10 minutes | Warning |
 | Publish unconfirmed rate above 1% for 5 minutes | Urgent |

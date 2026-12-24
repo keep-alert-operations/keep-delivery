@@ -96,8 +96,8 @@ SMOKE_GATE = "smoke_gate.py"
 INSTALLED_RECORD = ".claude/keep-bootstrap.json"
 
 
-def smoke_command(root):
-    """The smoke-runner's command, from the module the finish gate uses."""
+def _smoke_state():
+    """The module the finish gate uses, so the rules and the gate's commands agree."""
     name = "_keep_smoke_state"
     module = sys.modules.get(name)
     if module is None:
@@ -107,7 +107,18 @@ def smoke_command(root):
         # Dataclasses resolve string annotations through sys.modules.
         sys.modules[name] = module
         spec.loader.exec_module(module)
-    return module.smoke_command(root, root / "keep-delivery")
+    return module
+
+
+def smoke_command(root):
+    """The smoke-runner's command, as the finish gate names it."""
+    return _smoke_state().smoke_command(root, root / "keep-delivery")
+
+
+def smoke_rules(root):
+    """The allow rules bootstrap installs: the exact local command, and remote runs."""
+    return [f"PowerShell({smoke_command(root)})",
+            *_smoke_state().remote_rules(root / "keep-delivery")]
 
 
 def _write_json(path, data):
@@ -140,9 +151,11 @@ def install_agent_setup(root, delivery=None, python=None):
       bootstrap installed it is kept as `<name>.before-bootstrap` first;
     * the hooks in `settings.hooks.json` merge into the root `.claude/settings.json`:
       earlier smoke-gate entries are replaced, all other keys and hooks are kept;
-    * the root `.claude/settings.local.json` gets one permission rule allowing the
-      exact smoke command, so a smoke run never waits on a prompt (user decision
-      2026-11-19). Nothing else in it changes.
+    * the root `.claude/settings.local.json` gets permission rules allowing the exact
+      local smoke command (user decision 2026-11-19) and `smoke_remote.py run` and
+      `wait` with any arguments, because their checkout paths vary (remote smoke plan,
+      approved 2026-12-10), so a smoke run never waits on a prompt. Nothing else in it
+      changes.
     Each settings file is backed up once before its first change. A repeated run
     changes nothing. Returns what changed.
     """
@@ -184,13 +197,13 @@ def install_agent_setup(root, delivery=None, python=None):
 
     local_path = root / ".claude/settings.local.json"
     local = json.loads(local_path.read_text(encoding="utf-8")) if local_path.exists() else {}
-    rule = f"PowerShell({smoke_command(root)})"
     allow = local.setdefault("permissions", {}).setdefault("allow", [])
-    if rule not in allow:
+    missing = [rule for rule in smoke_rules(root) if rule not in allow]
+    if missing:
         _backup_once(local_path)
-        allow.append(rule)
+        allow.extend(missing)
         _write_json(local_path, local)
-        changes.append("Allowed the smoke command in .claude/settings.local.json")
+        changes.append("Allowed the smoke commands in .claude/settings.local.json")
     return changes
 
 

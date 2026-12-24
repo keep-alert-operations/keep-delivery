@@ -6,17 +6,17 @@ if ($Restart -and $Action -ne 'Start') { throw '-Restart is only valid with -Act
 if ($PSBoundParameters.ContainsKey('Profile') -and $Action -ne 'Start') { throw '-Profile is only valid with -Action Start.' }
 $profileName = $Profile.ToLowerInvariant()
 . (Join-Path $PSScriptRoot 'local-profile.ps1')
-# The UI profile (-Profile Ui) runs only the indexer: without Kafka, PostgreSQL
-# reconciliation keeps search current for edits made in the UI.
-$profileRoles = @{ full=@('source','indexer','correlation'); ui=@('indexer') }
+# The UI profile (-Profile Ui) runs the indexer and the assistant's review service, which
+# need no Kafka: PostgreSQL reconciliation keeps search current for edits made in the UI.
+$profileRoles = @{ full=@('source','indexer','correlation','assistant_review'); ui=@('indexer','assistant_review') }
 $repository = Split-Path -Parent $PSScriptRoot
 $state = Join-Path $repository '.local/runtime'
 $python = Join-Path $repository '.venv/Scripts/python.exe'
 $compose = Join-Path $repository 'deploy/local/compose.yaml'
-$modules = @{ source='keep.processor.main'; correlation='keep.correlation.main'; indexer='keep.search.main' }
+$modules = @{ source='keep.processor.main'; correlation='keep.correlation.main'; indexer='keep.search.main'; assistant_review='keep.assistant.review' }
 # Each worker serves /metrics on its own loopback port (REV-74), scraped by the stack's
 # Prometheus. The API and ingestion ports are in local-identity.ps1.
-$metrics = @{ source='59103'; indexer='59104'; correlation='59105' }
+$metrics = @{ source='59103'; indexer='59104'; correlation='59105'; assistant_review='59106' }
 $recordFile = Join-Path $state 'workers.json'
 $stackMarker = Join-Path $state 'compose-stack.json'
 $env:KEEP_LOCAL_KAFKA_PORT = '19093'
@@ -98,7 +98,7 @@ try {
     $values = Get-Content -LiteralPath '.local/identity/app-environment.json' -Raw | ConvertFrom-Json
     foreach ($item in $values.PSObject.Properties) { [Environment]::SetEnvironmentVariable($item.Name,[string]$item.Value,'Process') }
     if ($profileName -eq 'ui') {
-        # No Kafka or Fluent Bit runs; the indexer gets neither address (app-environment.json is unchanged).
+        # No Kafka or Fluent Bit runs; the workers get neither address (app-environment.json is unchanged).
         Remove-Item Env:KEEP_KAFKA_BOOTSTRAP, Env:KEEP_LOG_SHIP_URL -ErrorAction SilentlyContinue
     }
     $env:KEEP_DATABASE_URL = $env:KEEP_LOCAL_WORKER_DATABASE_URL
@@ -118,6 +118,11 @@ try {
         }
         $env:KEEP_WORKER_HEALTH_PATH = Join-Path $state "$role.health.json"
         $env:KEEP_METRICS_PORT = $metrics[$role]
+        # The assistant's review service (REV-82) signs in with its own login, which reads the
+        # chats of every tenant, and holds one connection more for its heartbeat.
+        $review = $role -eq 'assistant_review'
+        $env:KEEP_DATABASE_URL = if ($review) { $env:KEEP_LOCAL_ASSISTANT_REVIEW_DATABASE_URL } else { $env:KEEP_LOCAL_WORKER_DATABASE_URL }
+        $env:KEEP_POOL_SIZE = if ($review) { '2' } else { '1' }
         $process = Start-Process -FilePath $python -ArgumentList "-m $($modules[$role])" -WorkingDirectory $repository -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $state "$role.out.log") -RedirectStandardError (Join-Path $state "$role.err.log")
         $record = [pscustomobject]@{ Role=$role; Id=$process.Id; StartTime=$process.StartTime.ToUniversalTime().ToString('o'); WorkerId=0; Profile=$profileName }
         $record.WorkerId = Worker-Id $record
@@ -126,6 +131,8 @@ try {
     }
     $current | ConvertTo-Json -AsArray | Set-Content -LiteralPath $recordFile -Encoding utf8
     Remove-Item Env:KEEP_METRICS_PORT -ErrorAction SilentlyContinue
+    $env:KEEP_DATABASE_URL = $env:KEEP_LOCAL_WORKER_DATABASE_URL
+    $env:KEEP_POOL_SIZE = '1'
     Checked { & $python scripts/local_runtime.py wait-workers }
     if ($profileName -eq 'full' -and (Test-Path -LiteralPath (Join-Path $repository '.local/operators/verification.json'))) {
         Checked { & scripts/local-v2.ps1 -Action Start -Restart:$restartManaged }
