@@ -708,6 +708,20 @@ def test_a_chat_is_reviewed_once_after_it_ended(known, reviewer):
     assert "Nobody knows." in reviewer.asked().split("[M4 new")[1]
 
 
+def test_the_review_reads_an_attempt_that_try_again_replaced(known, reviewer):
+    """Requirements: REV-79 (user decision 2026-12-25); REV-82; assistant 4 and 14;
+    verification Keep assistant 44."""
+    chat, failed = known.ask("How many critical alerts today?", ModelUnavailable("down"))
+    target = failed["turn"]["user_message"]["id"]
+    _, again = known.send(chat, "How many critical alerts today?", say("Four."), replaces=target)
+    assert again["turn"]["replaced_message_ids"] == [target]
+    reviewer.idle(chat)
+    assert reviewer.run(report()) == "reviewed"
+    replaced, answered = reviewer.asked().split("[M2 new")
+    assert "[M1 new" in replaced and "The turn failed: assistant_model_unavailable" in replaced
+    assert "Four." in answered
+
+
 def test_a_chat_waits_while_a_card_waits(known, reviewer):
     """Requirements: REV-82; assistant 14; plan A2."""
     (alert,) = known.alerts(1)
