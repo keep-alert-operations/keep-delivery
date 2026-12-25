@@ -1,5 +1,34 @@
 # Implementation status
 
+## 2026-12-25 Try again replaces the failed assistant message (REV-79)
+
+Merged on 2026-12-25: design #84, contracts #32, api #57 and frontend #87. This repository pins
+their branch heads: design `ecc15d5`, contracts `7c9ae50`, api `693fd96` and frontend `20ab981`,
+which the merge commits contain. Not deployed. No migration and no keep-domain change. Deploy
+the API before the frontend, because an older API answers 422 to the new field.
+
+In the assistant panel, Try again used to add the same message again below the failed one, and
+both came back when the chat was reopened. Now the failed message, its partial steps and its
+error go, and the retry stands at the end of the chat. The failed attempt is hidden, not
+deleted: the review service still reads it, and it goes with its chat. A turn that answered,
+prepared a change or is still marked running is never hidden. The contract gains the optional
+`replaces_message_id` in the message body and `replaced_message_ids` in the `turn` event.
+
+- Executed on 2026-12-25 on the branch code:
+  - Integration tests on PostgreSQL: `test_assistant_core.py`, `test_assistant_learning.py` and
+    `test_assistant_retention.py`, 84 passed. The three new tests fail on the API before the
+    change.
+  - `assistant-*.spec.ts` in Chrome, 90 passed. In a second run 89 passed: a click in
+    `assistant-problems.spec.ts` ("a change whose answer was lost") timed out, and that test then
+    passed 8 of 8 repeats. The two that cover this change fail on the panel before it.
+  - keep-api: 700 unit tests and `ruff check src tests`; contract check, frontend type check and
+    formatting, and document checks.
+  - The real panel and API on a throwaway database, with the model endpoint down and then back:
+    one message after the failure, after a failed retry, after the answer and after a reload.
+  - Smoke S1–S4 on GitHub passed, run `c224dc8b`, on api `7d114e2` and delivery `ef31c26`.
+- Not verified: a retry that reaches another API process while the cut-off turn is still being
+  stored as cancelled; the message is then expected to show twice.
+
 ## 2026-12-25 What the assistant says about its change cards (REV-79)
 
 Merged on 2026-12-25: api #56 `7d114e2`, which this repository pins; not deployed. No REV

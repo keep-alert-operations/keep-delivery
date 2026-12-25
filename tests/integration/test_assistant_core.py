@@ -134,12 +134,15 @@ class Keep:
         assert answer.status_code == 201, answer.text
         return answer.json()["data"]["id"]
 
-    def send(self, chat_id, text, *script, tenant=None, command_id=None, context=None):
+    def send(
+        self, chat_id, text, *script, tenant=None, command_id=None, context=None, replaces=None
+    ):
         self.model.script.extend(script)
         body = {
             "command_id": command_id or str(uuid4()),
             "text": text,
             "context": context or {"section": "alerts"},
+            **({"replaces_message_id": replaces} if replaces else {}),
         }
         answer = self.client.post(f"{self.base(tenant)}/chats/{chat_id}/messages", json=body)
         return answer, events(answer)
@@ -725,6 +728,80 @@ def test_failed_turn_keeps_the_user_message(keep):
     detail = keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]
     assert [(m["role"], m.get("text")) for m in detail["messages"]] == [("user", "Hello")]
     assert detail["title"] == "Hello"
+
+
+def shown(keep, chat_id):
+    """The chat as its user reads it: each message's ID, and its text when it is theirs."""
+    detail = keep.client.get(f"{keep.base()}/chats/{chat_id}").json()["data"]
+    return [(message["id"], message.get("text")) for message in detail["messages"]]
+
+
+def test_try_again_replaces_the_failed_turn(keep):
+    """Requirements: REV-79 (user decision 2026-12-25); assistant 4, 5 and 10;
+    verification Keep assistant 44."""
+    keep.alerts(1)
+    chat_id, before = keep.ask("What is firing?", say("One alert."))
+    text = "What changed today?"
+    _, failed = keep.send(chat_id, text, call("search_alerts"), ModelUnavailable("down"))
+    old = [failed["turn"]["user_message"]["id"], failed["message"]["message"]["id"]]
+    assert failed["error"]["code"] == "assistant_model_unavailable"
+
+    command_id = str(uuid4())
+    again = {"command_id": command_id, "replaces": old[0]}
+    answer, stream = keep.send(chat_id, text, say("Nothing changed."), **again)
+    assert answer.status_code == 200, answer.text
+    assert stream["turn"]["replaced_message_ids"] == old
+    # The model reads the message once, and nothing of the attempt that failed.
+    assert keep.model.calls[-1]["messages"] == [
+        {"role": "user", "text": "What is firing?"},
+        {"role": "assistant", "text": "One alert."},
+        {"role": "user", "text": text},
+    ]
+    now = [
+        (before["turn"]["user_message"]["id"], "What is firing?"),
+        (before["message"]["message"]["id"], None),
+        (stream["turn"]["user_message"]["id"], text),
+        (stream["message"]["message"]["id"], None),
+    ]
+    assert shown(keep, chat_id) == now
+
+    # The same command replays the same events and runs nothing.
+    calls = len(keep.model.calls)
+    _, replay = keep.send(chat_id, text, **again)
+    assert replay["turn"] == stream["turn"] and replay["message"] == stream["message"]
+    assert len(keep.model.calls) == calls and shown(keep, chat_id) == now
+
+
+def test_try_again_hides_no_answer_card_or_running_turn(keep):
+    """Requirements: REV-79 (user decision 2026-12-25); assistant 4; verification Keep
+    assistant 44. A cut-off turn can have finished on the server, or still be marked
+    running after the API restarted: then the message is added and nothing goes."""
+    alerts = keep.alerts(1)
+    chat_id, answered = keep.ask("What is firing?", say("One alert."))
+    elsewhere, failed = keep.ask("Hello", ModelUnavailable("down"))
+    card, proposed = keep.ask(
+        "Resolve it", call("propose_alert_resolve", alert_ids=alerts), say("Ready.")
+    )
+    running, cut = keep.ask("Hello", ModelUnavailable("down"))
+    with keep.db.transaction() as conn:
+        for stream, state in ((proposed, "cancelled"), (cut, "running")):
+            conn.execute(
+                "UPDATE assistant_messages SET body=jsonb_set(jsonb_set(body,'{turn,state}',%s),"
+                "'{turn,started_at}',to_jsonb(clock_timestamp())) WHERE id=%s",
+                (f'"{state}"', stream["turn"]["user_message"]["id"]),
+            )
+    for chat, stream in (
+        (chat_id, answered),
+        (chat_id, failed),  # a message of another chat
+        (card, proposed),
+        (running, cut),
+    ):
+        before, there = shown(keep, chat), shown(keep, elsewhere)
+        target = stream["turn"]["user_message"]["id"]
+        answer, again = keep.send(chat, "Once more", say("Done."), replaces=target)
+        assert answer.status_code == 200, answer.text
+        assert "replaced_message_ids" not in again["turn"]
+        assert shown(keep, chat)[:-2] == before and shown(keep, elsewhere) == there
 
 
 # A9: every alert operation ---------------------------------------------------------
