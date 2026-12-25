@@ -14,33 +14,32 @@ The [full deployment guide](openshift-load-testing.md),
 staged execution. This document adds source transfer and internal build steps.
 All `REQUIRED_*` values must be replaced locally; credentials stay in private files.
 
-## 1. Apply the missing deployment overlay
+## 1. Check out the coordinated revisions
 
-The transferred committed repositories do not contain several local deployment
-assets. Transfer `keep-isolated-test-overlay.tar.gz`, its SHA-256 sidecar and
-the standalone `deployment_overlay.py` installer supplied with the archive.
-The archive adds the deployment renderer, images, test-identity/load tools,
-search bootstrap, operator proof helper and mirror-aware Dockerfiles. It does not
-include unrelated local frontend/executor changes, credentials or data volumes.
-Current overlays also include each Python image's `pyproject.toml`, `poetry.toml`
-and `poetry.lock`; rebuild the overlay after dependency-tool changes so transferred
-Dockerfiles and their dependency metadata stay compatible.
+Everything this procedure needs is committed: the deployment renderer, image
+wrappers, test-identity and load tools, search bootstrap, operator proof helper and
+mirror-aware Dockerfiles. No extra archive is needed. Transfer all eleven
+repositories with their full history into one parent directory, and commit any local
+change first, so the check below covers it.
 
-On the private administration host, from the sibling workspace root:
+`workspace/manifest.json` in delivery names the revision of every other repository
+that was tested together. On the private administration host, from `keep-delivery`:
 
 ```bash
-(cd /TRANSFER && sha256sum --check keep-isolated-test-overlay.tar.gz.sha256)
-python3 /TRANSFER/deployment_overlay.py check \
-  --root "$PWD" --archive /TRANSFER/keep-isolated-test-overlay.tar.gz
-python3 /TRANSFER/deployment_overlay.py apply \
-  --root "$PWD" --archive /TRANSFER/keep-isolated-test-overlay.tar.gz
+python3 -c 'import json
+for name, item in json.load(open("workspace/manifest.json"))["repositories"].items():
+    if item["revision"] != "self": print(name, item["revision"])' |
+while read -r name revision; do
+  git -C "../$name" checkout --detach "$revision"
+done
+python3 scripts/workspace.py inventory
 ```
 
-The installer requires the exact recorded Git base for each affected repository,
-verifies every file and refuses conflicting local edits before writing anything.
-Do not manually overwrite a conflict. Inspect and reconcile it. A repeated apply
-accepts already-installed identical files. This remains a local test overlay, not
-a committed release. Preserve the archive/manifest hashes with test results.
+Continue only when every repository shows `"dirty": false` and
+`"matches_manifest": true`. Delivery always shows a match, so check its revision
+yourself. A failed checkout means the transferred repository lacks that commit:
+transfer it again with full history rather than using another revision. Keep the
+inventory output with the test results.
 
 ## 2. Obtain the private inputs
 
@@ -315,14 +314,14 @@ rerender without `--bootstrap-only`. Complete Kong migrations, OpenLDAP, mock
 ADAPI and identity-tooling startup, fresh-only Kong routing and the explicit
 bootstrap directory refresh. Initialize Kafka while
 all ingestion/consumers remain stopped. Supply real clock evidence and complete
-search bootstrap with writers stopped. Start supported API/frontend/processor/
-indexer paths; enable admission and start ingestion only after these steps pass.
+search bootstrap with writers stopped. Start API, frontend, processor,
+indexer and correlation; enable admission and start ingestion only after these steps pass.
 Use the exact commands in the full guide, including Job completion waits.
 
 Start with one replica per active process. The renderer initially leaves application
-replicas at zero. Reapplying those manifests stops them again. Correlation remains
-stopped until its profile/evidence/recovery prerequisites are satisfied; deferred
-maintenance, retention, directory, operator and live workers are not deployed.
+replicas at zero. Reapplying those manifests stops them again. Correlation and
+maintenance are always on and need no capacity profile (REV-39). Deferred
+maintenance timer, retention, directory, operator and live workers are not deployed.
 API owns live publishing and synchronous operator provisioning.
 
 ## 7. Connect existing Grafana 12
@@ -358,7 +357,7 @@ the target cluster. Apply workload-specific egress policies for DNS and the exac
 supplied endpoints; the bundle's foundation includes ingress boundaries, not a
 complete external egress allocation. Keep unqualified capabilities closed.
 
-Record actual source bases + overlay hash, staged lock hashes, image digests,
+Record the repository inventory from step 1, staged lock hashes, image digests,
 migration checksums, configuration/resource settings and test outcomes. First
 measure short diagnostic load and storage growth. No capacity result follows from
 the proposed starting allocations. This isolated deployment does not establish
