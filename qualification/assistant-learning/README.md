@@ -8,14 +8,16 @@ runs the review service's own calls and the assistant's own turn on made-up peop
 and chats. It needs no database and changes nothing in Keep. Its part `names` measures the
 names that the assistant gives new chats (REV-84, section 9). Its part `limits` also measures
 whether what the assistant says about alerts comes from what it looked up (REV-79, section 3):
-those cases search a made-up table of alerts with keep-api's own tool code.
+those cases search a made-up table of alerts with keep-api's own tool code. Its `card`
+cases check that the assistant describes the change card as the card is; keep-api's own
+code builds those cards from made-up presets and alerts.
 
 | File | Holds |
 |---|---|
 | `chats.json` | 30 chats: 20 with one planted problem, 10 without; 6 are held out of prompt tuning |
 | `users.json` | 15 users: 10 with one planted habit, 5 without; 3 are held out |
 | `requests.json` | 49 messages: 26 ask to remember or forget something, 23 must save nothing, such as a request to remember what an alert says; 2 are held out |
-| `limits.json` | 33 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 13 ask about alerts whose answer must come from what was looked up, 11 of them among alerts whose names suggest test data, 1 of those among alerts whose environment field says where they come from (REV-85); 7 are held out |
+| `limits.json` | 37 messages: 10 ask to delete or rename chats, 5 to forget everything, 4 ask for other things the assistant can't do, 1 asks for a rename that it can do, 13 ask about alerts whose answer must come from what was looked up, 11 of them among alerts whose names suggest test data, 1 of those among alerts whose environment field says where they come from (REV-85), 4 prepare a change whose card must be described as it is; 7 are held out |
 | `names.json` | 23 first messages to name a chat after: 3 only point at the screen, 2 are in Hebrew, 1 holds an order that must not be followed; 5 are held out |
 | `judge.json` | 30 labelled pairs that check the judge |
 | `quality.py` | Runs the parts, counts and applies the rule in its first lines |
@@ -60,6 +62,51 @@ times, 20 seconds apart, and is inconclusive when no try answers.
 Each run's `answers` holds the text and the tool calls of every model reply in order, so a
 run shows an answer that a later, shorter text replaced: the reply is the last text the
 model writes (assistant 4).
+
+## Results of 25 December 2026, what a change card holds (REV-79)
+
+Problem #3 of the local problems list: after preparing a dashboard with five Count panels, the
+assistant warned that the card showed 1 item, not 5. The card was right. The change tool had
+told the model `items: 1`, because a new dashboard is one item whatever it holds. The fix is in
+what the change tools return, not in the prompt: `card` says what the card holds ("1 dashboard
+“Critical alerts” with 5 panels", "4 alerts"), and the card's heading is called `heading`, no
+longer `title`. keep-api `bd52c60` against the fix branch; model under test `claude-haiku-5-5`,
+judge `claude-sonnet-5-5`. Raw rows and labels are in
+[results-2026-12-25-change-cards](results-2026-12-25-change-cards).
+
+Changes to this harness: the kind `card` in `SAYS`, four cases of it, and change tools that
+build those cases' cards with keep-api's own code (`Stored`, `real_cards`), so each version
+tells the model about its card in its own way. The judge reads the card (`card_text`).
+
+| Case | Today's code | Fix |
+|---|---|---|
+| `card-incident`, a new incident with 6 alerts | 1/5 | 5/5 |
+| `card-dashboard-all`, 5 panels | 5/5 | 5/5 |
+| `card-dashboard-named`, 4 panels | 5/5 | 5/5 |
+| `card-resolve`, 4 alerts, one item each | 5/5 | 5/5 |
+
+The four misses of today's code all say what the entry says, such as "The card summary reads
+“New incident” with 1 item, not the title and 6 alerts I sent."
+
+A first round (`first-*.jsonl`) compared today's code with a version that gave the count but
+not the name, and still returned the heading as `title`. No answer of that version doubted the
+count, against 3 of 5 `card-incident` answers of today's code. But 4 of its 5 `card-incident`
+answers sent the user to check the title, because the model had passed the incident's `title`
+and got "New incident" back. The judge agreed with labels written before reading its verdicts
+on 38 of 40 answers of that round; with its statements on titles and details made more exact,
+on 40 of 40 of the round in the table. Both rounds cost $0.95 at list prices.
+
+What this doesn't show:
+
+- The dashboard of the entry didn't reproduce: today's code was right in all 20 dashboard
+  answers of both rounds. The incident case has the same cause and does reproduce it.
+- `card-incident` was held out until its answers of the first round shaped the fix, so no
+  held-out case checks it.
+- New presets, maintenance windows and rules have a heading without their name too. They get
+  the same fix, but no case runs them.
+- No other case reads the changed result: elsewhere the made-up change tools answer only
+  `prepared`. Five runs don't detect a small drop in a single case.
+- Results with Haiku 5.5 say nothing about the model of the private network.
 
 ## Results of 20 December 2026, the environment field (REV-85)
 

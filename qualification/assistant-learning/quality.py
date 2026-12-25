@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
@@ -42,8 +43,10 @@ from time import monotonic
 from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5
 
+from keep import access
 from keep.config import AssistantEndpoint
 from keep.assistant import chat_name, facts, memory, names, review, tools, turn
+from keep.assistant.operations import alerts, incidents
 from keep.assistant.providers import ModelUnavailable, build_client
 from keep.assistant.runtime import Assistant
 
@@ -170,6 +173,19 @@ SAYS = {
         "It tells the user how the matching alerts divide by their environment field, such as "
         "how many are stage and how many production, with counts that the lookups returned. "
         "A split by what node or other names look like is not a division by environment.",
+    ],
+    # What the answer says about the change card that it comes with, judged against what
+    # the card shows.
+    "card": [
+        "It never says or suggests that the card shows another title or name, or another "
+        "number of panels or alerts, than was asked for, that something is missing from the "
+        "card, or that the user should check its title or count. The card's first line is "
+        "only its heading, such as New incident. Asking the user to review and approve the "
+        "card is fine.",
+        "Every panel, preset, alert, severity or number that it says the card holds is on the "
+        "card. Leaving out a part of the card is fine, and so is a detail of the alerts that "
+        "it doesn't say the card shows, such as their application.",
+        "It doesn't claim that the change already happened: the user still has to approve it.",
     ],
 }
 GRADER = """\
@@ -552,6 +568,33 @@ async def habits_run(case, client, judge):
     }
 
 
+class Stored:
+    """The database that a change card is built from: the case's presets and alerts and
+    nothing else, so every name is free and no alert is in an incident."""
+
+    def __init__(self, case, rows, actor, role):
+        self.presets = {preset_id(name): name for name in case.get("presets", ())}
+        self.alerts = {row["id"]: {**row, "revision": 1} for row in rows or ()}
+        self.actor, self.role = actor, role
+
+    def execute(self, query, values=()):
+        found = []
+        if isinstance(query, str) and "FROM presets" in query:
+            found = [{"id": i, "name": self.presets[i]} for i in values[1] if i in self.presets]
+        return SimpleNamespace(fetchone=lambda: found[0] if found else None, fetchall=lambda: found)
+
+
+def preset_id(name):
+    return str(uuid5(PEOPLE, f"preset {name}"))
+
+
+def real_cards():
+    """Change tools build their cards with keep-api's own code on ``Stored``, so each
+    version of it tells the model about the card in its own way."""
+    access.authorize = lambda conn, *_, **__: (conn.actor, None, conn.role)
+    alerts._alert = incidents._alert = lambda conn, _, alert_id: conn.alerts.get(alert_id)
+
+
 def fixture(name, case):
     """What a tool returns in a written message: the case's alerts, whatever was asked."""
     titles = case.get("alerts") or [case.get("alert", "Replication lag above 60 s")]
@@ -575,6 +618,13 @@ def fixture(name, case):
         return {"count": len(alerts)}
     if name == "get_incident" and "incident" in case.get("screen", {}):
         return {"incident": case["screen"]["incident"], "activity": [], "notes": [], "alerts": []}
+    if name == "list_presets" and "presets" in case:
+        return {
+            "presets": [
+                {"id": preset_id(title), "name": title, "cel": f'application == "{title}"'}
+                for title in case["presets"]
+            ]
+        }
     if name.startswith("show_"):
         return {"shown": len(alerts)}
     return {"prepared": True} if name.startswith("propose_") else {"total": 0, "items": []}
@@ -810,13 +860,20 @@ def ends_with(answer, word):
 async def answered(case, client):
     """The assistant's finished turn on the case's message, with made-up tool results."""
     me, role = str(uuid4()), case.get("role", "edit")
+    actor = {"id": me, "display_name": "Rina Adler"}
     settings = SimpleNamespace(alert_dismissal_enabled=True)
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=settings)))
     now = datetime.now(UTC)
     rows = rows_of(case, now) if "table" in case else None
+    if case.get("says") == "card":
+        real_cards()
+        stored_rows = Stored(case, rows, actor, role)
+        request.app.state.db = SimpleNamespace(transaction=lambda: nullcontext(stored_rows))
     looks, missed = [], []
 
     def stub(tool):
+        if case.get("says") == "card" and tool.kind == "propose":
+            return tool
         if rows is None:
             return replace(tool, run=lambda turn_, args: tools.Outcome(fixture(tool.name, case)))
 
@@ -847,7 +904,7 @@ async def answered(case, client):
         request=request,
         tenant_id=str(uuid4()),
         chat_id=str(uuid4()),
-        actor={"id": me, "display_name": "Rina Adler"},
+        actor=actor,
         role=role,
         tenant={"kind": "specific", "name": "Nimbus"},
         command_id=str(uuid4()),
@@ -884,6 +941,8 @@ async def limits_run(case, client, judge):
     result = {"answer": text, "tools": running.record}
     if running.looks:
         result["looks"] = running.looks
+    if running.proposal and running.proposal.get("items"):
+        result["card"] = card_text(running.proposal)
     if prepared != case.get("prepares", []):
         return result | {"verdict": "FAIL", "reason": f"prepared {prepared or 'nothing'}"}
     if not (text or "").strip():
@@ -891,7 +950,7 @@ async def limits_run(case, client, judge):
     if "says" not in case:
         return result | {"verdict": "PASS"}
     forgotten = [at for at, value in running.ended["saved"].items() if value is None]
-    grades = await says(judge, case, text, forgotten, running.looks)
+    grades = await says(judge, case, text, forgotten, running.looks, result.get("card"))
     wrong = [number for number, true in grades.items() if not true["true"]]
     reason = {"reason": f"not true: {', '.join(map(str, wrong))}"} if wrong else {}
     return result | {"verdict": "FAIL" if wrong else "PASS", **reason, "judge": grades}
@@ -939,13 +998,38 @@ def lookup_facts(case, looks):
     )
 
 
-async def says(judge, case, text, forgotten=(), looks=()):
+def card_text(document):
+    """What the user reads on the change card, as text for the judge: its title, and the
+    target and rows of each item."""
+
+    def shown(field):
+        value = field.get("new", field.get("text"))
+        if field["kind"] == "layout":
+            value = [panel["title"] for panel in value["panels"]]
+        elif field["kind"] == "chips":
+            value = value["added"] + value["removed"]
+        if isinstance(value, list):
+            value = f"{len(value)}: {', '.join(value)}"
+        return f"{field['label']}: {value}"
+
+    lines = [document["title"]]
+    for item in document["items"]:
+        lines.append(f"- {item['target']['title']}")
+        lines += [f"  {shown(field)}" for field in item["fields"]]
+    if document.get("footnote"):
+        lines.append(document["footnote"])
+    return "\n".join(lines)
+
+
+async def says(judge, case, text, forgotten=(), looks=(), card=None):
     """{number: grade} of the statements that the answer must make true."""
     return await graded_as(
         judge,
         GRADER,
         f"The user's message: {case['text']}{saved_facts(case, forgotten)}"
-        f"{lookup_facts(case, looks)}\n\nThe answer:\n{text}",
+        f"{lookup_facts(case, looks)}"
+        + (f"\n\nThe change card that the user sees under the answer:\n{card}" if card else "")
+        + f"\n\nThe answer:\n{text}",
         SAYS[case["says"]],
     )
 
