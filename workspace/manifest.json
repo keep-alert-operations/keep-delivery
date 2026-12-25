@@ -40,7 +40,7 @@
     },
     "keep-design": {
       "url": "https://github.com/keep-alert-operations/keep-design.git",
-      "revision": "83911deeba9adc2afd7271d525bb3a3d76288f86"
+      "revision": "cd2779b005f952e082020cdf3e5b6a450314848d"
     },
     "keep-delivery": {
       "url": "https://github.com/keep-alert-operations/keep-delivery.git",

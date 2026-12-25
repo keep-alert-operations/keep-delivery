@@ -72,7 +72,8 @@ def test_users_groups_and_passwords_line_up_across_every_file():
             == mock["KEEP_ADAPI_CLIENT_ID"])
     assert api["KEEP_SUPERADMIN_GROUP"] == publisher["KEEP_SUPERADMIN_GROUP"] == prepare.ADMIN_GROUP
     assert "KEEP_DIRECTORY_BOOTSTRAP_QUALIFIED" not in publisher
-    fragments = json.dumps([api, publisher, mock]).upper()
+    # The ClientId is random and can spell "OIDC" by chance, so it is left out here.
+    fragments = json.dumps([api, publisher, mock]).replace(api["KEEP_ADAPI_CLIENT_ID"], "").upper()
     assert "OIDC" not in fragments and "KEYCLOAK" not in fragments
     assert result["openldap-admin-password"] not in json.dumps(
         [api, publisher, mock, data, result["openldap-users.ldif"]])
