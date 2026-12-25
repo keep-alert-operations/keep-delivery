@@ -25,7 +25,7 @@ search and provisioning work. Never clear capability/recovery gates manually.
 | v1 admission and source processing | Migrations, isolated Kafka, cutover, real clock evidence and runtime DB permissions; measure Kafka acknowledgement and canonical SQL state |
 | Search, dashboard reads, seed search verification and full UI visibility | Successful `36-search-bootstrap.json` with fresh ES capability checks, empty reserved index/database and initialized search progress; then actual end-to-end visibility checks |
 | v2 / Grafana ingestion through provisioned operators | Kong preparation, actual safe provisioning binding and deployed `32-operator-proof.json`; verify the complete operator lifecycle against every serving member |
-| Correlation / maintenance | Applicable capacity and recovery evidence; dormant until current capability requirements are satisfied |
+| Correlation / maintenance | None beyond the pipeline itself: both are always on and an unset budget is unlimited (REV-39). Create the run's rules and windows first; a run without measured budgets makes no correlation or maintenance capacity claim |
 
 The k6 primary recipe below deliberately refuses to declare a fixture ready
 before its authoritative/search checks pass. An admission-only diagnostic is not
@@ -66,7 +66,7 @@ load generator / browsers
                                                      `--> Kafka received
 Kafka received --> processor --> PostgreSQL + Kafka changed
 Kafka changed  --> indexer --> Elasticsearch
-Kafka changed  --> correlation --> PostgreSQL (when its capability is enabled)
+Kafka changed  --> correlation --> PostgreSQL (always on)
 Product API --> PostgreSQL, Elasticsearch, Redis, OpenLDAP (bind), mock ADAPI
 Product API --> Kong Admin API / external Grafana for operator provisioning
 identity-tooling pod --> mock ADAPI, PostgreSQL (manual directory refresh)
@@ -137,7 +137,7 @@ resulting allocation with every test report.
 | Private ingestion | 250m / 1 | 256Mi / 1Gi | Kafka only, incoming mTLS |
 | Processor | 500m / 2 | 512Mi / 2Gi | PostgreSQL + Kafka |
 | Indexer | 500m / 2 | 512Mi / 2Gi | PostgreSQL + Kafka + Elasticsearch |
-| Correlation | 1 / 2 | 1Gi / 2Gi | Remains stopped until supported profile/evidence exists |
+| Correlation | 1 / 2 | 1Gi / 2Gi | PostgreSQL + Kafka; always on, started with the other workers (REV-39) |
 | Frontend | 250m / 1 | 256Mi / 1Gi | Next.js server |
 | k6 generator | 1 / 2 | 1Gi / 2Gi | Proposed separate allocation; verify it can deliver the rate |
 
@@ -316,7 +316,7 @@ unlimited, and those features no longer need `qualified` to run.
 | Indexer | Worker DB, wrapping key/keyring, pool 2, capacity profile, Kafka and ES write bindings |
 | Search bootstrap Job | Indexer environment/bindings plus `search-binding.json`, explicit physical index/epoch/reference and current clock evidence; initial development activation only |
 | Operator proof | Dedicated `KEEP_PROOF_DATABASE_URL`, shared deployment epoch, fixed member config, identical operator binding, distinct API/gateway probe tokens and server TLS; see cluster initialization |
-| Correlation | Worker DB, wrapping key/keyring, pool 2, Kafka; profile supporting correlation with current evidence and existing capability/recovery fences |
+| Correlation | Worker DB, wrapping key/keyring, pool 2, Kafka; capacity profile optional, only to set measured budgets (REV-39) |
 | Migration Job | Dedicated migration DSN only, as required by the migration template; never API or worker login |
 | Identity tooling | Dedicated identity login granted normal worker publication privileges, wrapping key/keyring, epoch, development environment and the generated `publisher-identity.env` |
 | OpenLDAP | The supplied image's settings in `keep-openldap-env` and the `keep-openldap-seed` LDIF; no Keep credentials |
@@ -371,8 +371,9 @@ images never run migrations on startup.
 
 For the initial unqualified API/processor/indexer profile, copy
 `qualification/development-capacity.json` into their bindings as `capacity.json`.
-It is a bounded diagnostic allocation, not proof for 250/s or a correlation/
-maintenance profile. Preserve gates and record unavailable features in results.
+It is a bounded diagnostic allocation, not proof for 250/s. It sets no correlation
+or maintenance budget, so both run without limits. Preserve the remaining gates and
+record unavailable features in results.
 
 Kafka environment: `KEEP_KAFKA_BOOTSTRAP`,
 `KEEP_KAFKA_SECURITY_PROTOCOL=SSL` or `SASL_SSL`,
@@ -493,7 +494,7 @@ Follow the exact render/apply filenames in the bundle README. The sequence is:
 8. Supply genuine clock evidence. Run `36-search-bootstrap.json` while all writers
    remain stopped and require success. Configure and start `32-operator-proof.json`
    with the observed direct Kong member binding before provisioning. Start API, frontend,
-   processor and indexer for their supported paths.
+   processor, indexer and correlation.
    Verify a normal sign-in on `/sign-in` and an authorized UI action. Examine application
    capability diagnostics, not only HTTP liveness.
 9. Enable `KEEP_KAFKA_ADMISSION_ENABLED=true` in both ingestion Secrets, then
@@ -501,13 +502,13 @@ Follow the exact render/apply filenames in the bundle README. The sequence is:
    before using its v2 key. Verify v1 reaches Global and v2 reaches the owning
    test tenant. Validate the Kafka acknowledgement, canonical state and ES row
    for a single synthetic key before seeding a dataset.
-10. Start correlation with the other workers. Correlation and maintenance are
-    always on (REV-39); there is no gate or activation command, and an unset
-    budget is unlimited. Configure measured budgets in the profile when a run
-    needs limits. Without measured capacity evidence the run cannot claim
-    correlation or maintenance capacity; do not fabricate a profile. Baselines
-    recorded before REV-39 ran with correlation and maintenance off and do not
-    describe the always-on default.
+10. Create the run's correlation rules and maintenance windows through the normal
+    API/UI. Correlation and maintenance are always on (REV-39); there is no gate or
+    activation command, and an unset budget is unlimited. Configure measured budgets
+    in the profile when a run needs limits. Without measured capacity evidence the
+    run cannot claim correlation or maintenance capacity; do not fabricate a
+    profile. Baselines recorded before REV-39 ran with correlation and maintenance
+    off and do not describe the always-on default.
 
 The bundle creates application Deployments stopped; use its documented deployment
 names with `oc scale --replicas=1` in that order. Wait for each rollout and inspect
@@ -530,10 +531,11 @@ oc -n "$NS" rollout status statefulset/keep-kong --timeout=10m
 # Apply/configure the proof helper and record the actual member UUID first.
 oc -n "$NS" scale deploy/keep-operator-proof --replicas=1
 oc -n "$NS" scale deploy/keep-product-api deploy/keep-frontend \
-  deploy/keep-processor deploy/keep-indexer --replicas=1
+  deploy/keep-processor deploy/keep-indexer deploy/keep-correlation --replicas=1
 oc -n "$NS" rollout status deploy/keep-product-api --timeout=5m
 oc -n "$NS" rollout status deploy/keep-processor --timeout=5m
 oc -n "$NS" rollout status deploy/keep-indexer --timeout=5m
+oc -n "$NS" rollout status deploy/keep-correlation --timeout=5m
 # After admission configuration and gateway prerequisites:
 oc -n "$NS" scale deploy/keep-ingestion-api \
   deploy/keep-private-ingestion --replicas=1
@@ -555,7 +557,7 @@ source revisions/patches, schema version, profile hash and external versions.
 | PostgreSQL | CPU, RSS, connections/pool waits, lock waits/deadlocks, slow queries, IOPS/WAL/storage growth, transaction latency; use provider-enabled query statistics where available |
 | Indexer / ES | Projection backlog/age, bulk errors/retries, searchable watermark, query p99, refresh/merge/heap/CPU/IO/disk |
 | API / Redis | Query/command p99, pool wait, SSE connections/reconnects, hint backlog, Redis memory/connections/latency and reconciliation outcomes |
-| Correlation | Canonical-commit-to-evaluation latency, changed lag, failures, incident linking correctness, qualified rule count |
+| Correlation | Canonical-commit-to-evaluation latency, changed lag, failures, incident linking correctness, enabled rule and maintenance window counts |
 | Real UI | Receipt-to-correct-render latency, query identity/revision, tenant, foreground state, missing/error/late acknowledgements |
 
 `oc adm top pods` and pod events are useful but not a complete time series. Keep
@@ -638,8 +640,11 @@ timeouts and missing acknowledgements are failures. Sampling a few browsers is
 useful diagnosis, **not** 100% visibility evidence. This handoff's k6 scripts do
 not implement the complete browser SLI collector.
 
-Correlation adds 50 then 100 representative rules and maintenance adds 20 windows
-only after those capabilities are properly qualified. Do not count time-based
+Correlation and maintenance run in every phase (REV-39). The mixed primary profile
+needs 50 enabled representative rules and 20 active maintenance windows; the stress
+case uses 100 rules. Create them before seeding and record the counts with the
+results. A run with none still exercises both workers but not the primary profile,
+so report it as such. Do not count time-based
 maintenance release or recurring cleanup as implemented features; elapsed time
 alone does not release suppression in the current scope.
 
@@ -652,7 +657,7 @@ Track end-to-end stage timestamps and correctness, not just HTTP averages:
 | Admission p99 | <=1 second, successful members Kafka-acknowledged |
 | Ordinary authoritative command/detail p99 | <=1 second |
 | Search/count p99 | <=2 seconds |
-| Canonical commit to correlation pass p99 | <=2 seconds, for enabled/qualified correlation |
+| Canonical commit to correlation pass p99 | <=2 seconds, with the run's enabled rules |
 | Incoming receipt to correct foreground render p99 | <=5 seconds, with complete eligible observations |
 | Sustained input | 250 deliveries/s, including one-tenant concentration, without unbounded lag |
 | Backlog recovery | >=500 processed/s while 250 new/s continues, subject to qualified allocation |
