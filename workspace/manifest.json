@@ -16,7 +16,7 @@
     },
     "keep-api": {
       "url": "https://github.com/keep-alert-operations/keep-api.git",
-      "revision": "62fc47de070620a01ea1415df9642a311d06746a"
+      "revision": "7d114e2887896a91fdaa68d3b14bdf83692970dc"
     },
     "keep-ingestion": {
       "url": "https://github.com/keep-alert-operations/keep-ingestion.git",

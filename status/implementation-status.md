@@ -1,5 +1,27 @@
 # Implementation status
 
+## 2026-12-25 What the assistant says about its change cards (REV-79)
+
+Merged on 2026-12-25: api #56 `7d114e2`, which this repository pins; not deployed. No REV
+number, no migration, no API or contract change, no prompt change. The open entry of the
+assistant's local problems list (#3): after preparing a dashboard with five Count panels, the
+assistant warned that the card showed 1 item, not 5. The change tool had told it `items: 1`,
+because a new dashboard is one item whatever it holds. It now tells the assistant what the card
+holds, such as "1 dashboard “Payments” with 5 panels" or "4 alerts", and calls the card's
+heading a heading, because "New incident" read as the title of the incident.
+
+- Executed on 2026-12-25 on the branch code:
+  - keep-api: 700 unit tests and `ruff check src tests` pass; the two new tests fail on the code
+    before the change;
+  - delivery's assistant unit tests against the keep-api branch pass (15);
+  - smoke S1 to S4 passed on GitHub with the change, run `06f43f24`;
+  - assistant quality harness, `qualification/assistant-learning` (README, results of
+    25 December): a new incident with 6 alerts 1/5 → 5/5, the other three card cases 15/15 on
+    both versions.
+- Not verified: the entry's own dashboard case, which the old code got right in all 20 answers
+  (the incident case has the same cause); new presets, maintenance windows and rules with a
+  model; the model of the private network.
+
 ## 2026-12-24 Sign-in cards fit a phone
 
 Frontend #86 merged on 2026-12-24 as `931acf6`, which this repository pins; not deployed. No
