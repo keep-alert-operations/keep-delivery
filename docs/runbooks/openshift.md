@@ -10,8 +10,8 @@ No company infrastructure or production deployment was changed.
 1. Build each service-owned `Dockerfile` plus `keep-migrations/Dockerfile`
    and `keep-frontend/Dockerfile` from their checked locks. See
    [workspace builds](../repository-workspace.md#build-and-ci).
-   Supply the frontend's trusted internal API origin at image build time. Record
-   immutable image digests, dependency scan and SBOM in the release evidence.
+   The frontend image holds no API origin, so one image serves every environment.
+   Record immutable image digests, dependency scan and SBOM in the release evidence.
 2. Create versioned, workload-specific Secrets and service accounts under the
    deployment team's approved process. Runtime database identities must not own
    tables or bypass RLS. The migration credential belongs only to the migration
@@ -23,7 +23,8 @@ No company infrastructure or production deployment was changed.
 4. Render `application.template.yaml` for Product API/SSE,
    `ingestion-api.template.json` for public native v1, and
    `private-ingestion.template.json` for the Kong mTLS listener. Render the
-   frontend template using the same API origin used to build the image.
+   frontend template with the trusted internal API origin as `API_INTERNAL_URL`;
+   the frontend reads it at run time as `KEEP_BACKEND_URL`.
 5. Render `processor.template.json`, `correlation.template.json` and
    `indexer.template.json` using their respective service images. Preserve the
    existing capability gates. Maintenance timers, retention, directory polling,
