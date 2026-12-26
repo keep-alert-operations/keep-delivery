@@ -192,7 +192,8 @@ def test_assistant_is_off_unless_a_local_provider_is_named(setup, monkeypatch):
     """Requirements: REV-79; assistant 11 (off unless configured; the local fake model)."""
     write_legacy(setup.ROOT)
     setup.prepare()
-    monkeypatch.delenv("KEEP_LOCAL_ASSISTANT_PROVIDER", raising=False)
+    for name in ("PROVIDER", "URL", "MODEL", "API_KEY"):  # a developer's machine may set these
+        monkeypatch.delenv(f"KEEP_LOCAL_ASSISTANT_{name}", raising=False)
     assert not [key for key in setup.environment() if key.startswith("KEEP_ASSISTANT_")]
     monkeypatch.setenv("KEEP_LOCAL_ASSISTANT_PROVIDER", "openai")
     values = setup.environment()
